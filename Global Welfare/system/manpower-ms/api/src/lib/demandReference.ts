@@ -1,11 +1,6 @@
-import type { Prisma } from '@prisma/client';
+import { randomBytes } from 'crypto';
 
-export const formatDemandReference = (year: number | string, sequence: bigint | number | string) =>
-  `DMD-${year}-${String(sequence).padStart(6, '0')}`;
+export const formatDemandReference = (year: number, suffix: string) => `DMD-${year}-${suffix.toUpperCase()}`;
 
-export async function nextDemandReference(tx: Prisma.TransactionClient) {
-  const [row] = await tx.$queryRaw<{ year: number; sequence: bigint }[]>`
-    SELECT EXTRACT(YEAR FROM CURRENT_DATE)::int AS year, nextval('job_demand_reference_seq') AS sequence
-  `;
-  return formatDemandReference(row.year, row.sequence);
-}
+export const nextDemandReference = () =>
+  formatDemandReference(new Date().getFullYear(), randomBytes(5).toString('hex').slice(0, 8));

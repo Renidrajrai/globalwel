@@ -11,6 +11,7 @@ const schema = z.object({
   SESSION_ABSOLUTE_HOURS: z.coerce.number().default(12),
   PASSPORT_HMAC_KEY: z.string().min(1),
   PASSPORT_ENC_KEY: z.string().min(1),
+  FILES_DIR: z.string().default('./storage'),
 });
 
 export const env = schema.parse(process.env);

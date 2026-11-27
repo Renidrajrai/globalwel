@@ -5,19 +5,15 @@ export function candidateSearchWhere(raw: string, canSearchPassport: boolean, pa
   const q = raw.trim().replace(/\s+/g, ' ');
   if (!q) return null;
   const or: Prisma.CandidateWhereInput[] = [];
-
   const words = q.toLowerCase().split(' ').filter(Boolean).slice(0, 5);
-  or.push({ AND: words.map((w) => ({ nameNormalized: { contains: w, mode: 'insensitive' as const } })) });
+
+  for (const word of words) or.push({ firstName: { contains: word, mode: 'insensitive' } }, { lastName: { contains: word, mode: 'insensitive' } });
   or.push({ candidateCode: { contains: q, mode: 'insensitive' } });
-
   const digits = q.replace(/\D/g, '');
-  if (digits.length >= 3 && /^[\d\s()+\-.]+$/.test(q)) {
-    or.push({ phoneDigits: { contains: digits } }, { altPhoneDigits: { contains: digits } });
-  }
-
+  if (digits.length >= 3 && /^[\d\s()+\-.]+$/.test(q)) or.push({ phone: { contains: digits } });
   if (canSearchPassport && looksLikePassport(q)) {
     const hashes = passportIssuingCountries.map((iso2) => passportHmac(normalizePassport(q), iso2));
-    if (hashes.length) or.push({ passports: { some: { passportLookupHmac: { in: hashes } } } });
+    if (hashes.length) or.push({ passports: { some: { passportLookupHash: { in: hashes } } } });
   }
   return { OR: or };
 }

@@ -4,18 +4,16 @@ import { prisma } from '../db';
 export async function audit(
   req: Request,
   action: string,
-  opts: { actorUserId?: string | null; entityType?: string; entityId?: string; detail?: object } = {},
+  opts: { actorUserId?: number | null; entityType?: string; entityId?: string; detail?: object } = {},
 ) {
   try {
     await prisma.auditLog.create({
       data: {
+        userId: opts.actorUserId ?? req.auth?.user.id ?? null,
         action,
-        actorUserId: opts.actorUserId ?? req.auth?.user.id ?? null,
-        entityType: opts.entityType,
+        entityType: opts.entityType ?? 'SYSTEM',
         entityId: opts.entityId,
-        detail: opts.detail,
-        ip: req.ip,
-        userAgent: req.get('user-agent')?.slice(0, 255),
+        afterData: opts.detail,
       },
     });
   } catch (err) {

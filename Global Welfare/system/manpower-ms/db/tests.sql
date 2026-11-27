@@ -1,10 +1,7 @@
--- ERD v0.3 database self test. Runs inside a transaction and rolls back, so it leaves nothing behind.
+-- ERD v1.1 database self-test. Runs in a transaction and rolls back.
 BEGIN;
 
 CREATE TEMP TABLE test_results (label text, ok boolean, detail text);
-
-CREATE FUNCTION pg_temp.u(n text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
-  SELECT ('00000000-0000-0000-0000-' || lpad(n, 12, '0'))::uuid $$;
 
 CREATE FUNCTION pg_temp.must_fail(label text, stmt text, expect text) RETURNS void LANGUAGE plpgsql AS $$
 DECLARE succeeded boolean := false; got text := '';
@@ -19,106 +16,168 @@ BEGIN
   INSERT INTO pg_temp.test_results VALUES (label, (NOT succeeded) AND position(expect IN got) > 0, got);
 END $$;
 
--- Fixtures (valid data)
-INSERT INTO country (id, iso2_code, name) VALUES (pg_temp.u('a'), 'AA', 'Testland A'), (pg_temp.u('b'), 'BB', 'Testland B');
-INSERT INTO city (id, country_id, name, normalized_name) VALUES (pg_temp.u('1a'), pg_temp.u('a'), 'Aville', 'aville'), (pg_temp.u('1b'), pg_temp.u('b'), 'Bville', 'bville');
-INSERT INTO job_title (id, title, normalized_title) VALUES (pg_temp.u('20'), 'Cook', 'cook');
-INSERT INTO employer (id, registered_country_id, legal_name) VALUES (pg_temp.u('30'), pg_temp.u('a'), 'Acme Test');
-INSERT INTO job_demand (id, employer_id, destination_country_id, reference) VALUES (pg_temp.u('40'), pg_temp.u('30'), pg_temp.u('a'), 'TEST-DEMAND');
-INSERT INTO job_position (id, demand_id, destination_country_id, city_id, job_title_id, vacancies) VALUES (pg_temp.u('50'), pg_temp.u('40'), pg_temp.u('a'), pg_temp.u('1a'), pg_temp.u('20'), 5);
-INSERT INTO job_price_version (id, position_id, currency, effective_from, effective_to, approval_status) VALUES (pg_temp.u('60'), pg_temp.u('50'), 'NPR', '2026-01-01', '2027-01-01', 'APPROVED');
-INSERT INTO candidate (id, candidate_code, full_name, name_normalized, updated_at) VALUES
-  (pg_temp.u('71'), 'T-1', 'Test One', 'test one', now()), (pg_temp.u('72'), 'T-2', 'Test Two', 'test two', now()), (pg_temp.u('73'), 'T-3', 'Test Three', 'test three', now());
-INSERT INTO referral_partner (id, name) VALUES (pg_temp.u('81'), 'Agent One'), (pg_temp.u('82'), 'Agent Two');
-INSERT INTO application (id, code, candidate_id, position_id, price_version_id, currency, agreed_amount_snapshot, package_total_snapshot, source_type, referral_partner_id) VALUES
-  (pg_temp.u('91'), 'T-APP-1', pg_temp.u('71'), pg_temp.u('50'), pg_temp.u('60'), 'NPR', 200000, 250000, 'REFERRED', pg_temp.u('81')),
-  (pg_temp.u('92'), 'T-APP-2', pg_temp.u('72'), pg_temp.u('50'), pg_temp.u('60'), 'NPR', 200000, 250000, 'DIRECT', NULL);
-INSERT INTO application_installment (id, application_id, seq, label, expected_amount, due_on) VALUES (pg_temp.u('d1'), pg_temp.u('91'), 1, 'First', 100000, '2026-12-01');
-INSERT INTO candidate_payment (id, application_id, installment_id, amount, currency, received_on, method, receipt_number, payer_name)
-  VALUES (pg_temp.u('a1'), pg_temp.u('91'), pg_temp.u('d1'), 50000, 'NPR', '2026-11-20', 'CASH', 'T-R1', 'Test Payer');
-INSERT INTO expense_category (id, name, normalized_name) VALUES (pg_temp.u('c0'), 'Test category', 'test category');
-INSERT INTO company_expense (id, category_id, expense_date, amount, currency, payee, payment_method, description)
-  VALUES (pg_temp.u('e1'), pg_temp.u('c0'), '2026-11-20', 1000, 'NPR', 'Bus company', 'CASH', 'Group bus');
-INSERT INTO candidate_settlement (id, application_id, revision_no, stop_reason, status, currency, received_total_snapshot, approved_retention_total, refund_due)
-  VALUES (pg_temp.u('f1'), pg_temp.u('91'), 1, 'Test stop', 'DRAFT', 'NPR', 50000, 0, 50000);
-INSERT INTO partner_commission (id, application_id, partner_id, agreed_amount, currency, approval_status)
-  VALUES (pg_temp.u('b1'), pg_temp.u('91'), pg_temp.u('81'), 50000, 'NPR', 'DRAFT');
+CREATE FUNCTION pg_temp.must_fail_deferred(label text, stmt text, expect text) RETURNS void LANGUAGE plpgsql AS $$
+DECLARE succeeded boolean := false; got text := '';
+BEGIN
+  BEGIN
+    EXECUTE stmt;
+    SET CONSTRAINTS ALL IMMEDIATE;
+    succeeded := true;
+    RAISE EXCEPTION 'undo';
+  EXCEPTION WHEN OTHERS THEN
+    got := SQLERRM;
+  END;
+  SET CONSTRAINTS ALL DEFERRED;
+  INSERT INTO pg_temp.test_results VALUES (label, (NOT succeeded) AND position(expect IN got) > 0, got);
+END $$;
 
--- Catalogue integrity
-SELECT pg_temp.must_fail('Position: city from another country is rejected',
-  $q$INSERT INTO job_position (demand_id, destination_country_id, city_id, job_title_id, vacancies) VALUES (pg_temp.u('40'), pg_temp.u('a'), pg_temp.u('1b'), pg_temp.u('20'), 1)$q$, 'foreign key');
-SELECT pg_temp.must_fail('Position: destination differs from its demand country',
-  $q$INSERT INTO job_position (demand_id, destination_country_id, city_id, job_title_id, vacancies) VALUES (pg_temp.u('40'), pg_temp.u('b'), pg_temp.u('1b'), pg_temp.u('20'), 1)$q$, 'foreign key');
-SELECT pg_temp.must_fail('Price: overlapping approved versions are rejected',
-  $q$INSERT INTO job_price_version (position_id, currency, effective_from, effective_to, approval_status) VALUES (pg_temp.u('50'), 'NPR', '2026-06-01', '2027-06-01', 'APPROVED')$q$, 'excl_price_no_overlap');
-SELECT pg_temp.must_fail('Price: end date before start date is rejected',
-  $q$INSERT INTO job_price_version (position_id, currency, effective_from, effective_to) VALUES (pg_temp.u('50'), 'NPR', '2030-01-01', '2029-01-01')$q$, 'chk_price_dates');
-SELECT pg_temp.must_fail('Expense category: duplicate root name is rejected',
-  $q$INSERT INTO expense_category (name, normalized_name) VALUES ('Test category', 'test category')$q$, 'uq_expense_category_root_name');
+INSERT INTO app_user (id, full_name, email, password_hash, role) VALUES
+  (900001, 'Test CEO', 'test.ceo@example.invalid', 'x', 'CEO'),
+  (900002, 'Test Staff', 'test.staff@example.invalid', 'x', 'STAFF');
 
--- Application rules
-SELECT pg_temp.must_fail('Application: REFERRED without a partner is rejected',
-  $q$INSERT INTO application (code, candidate_id, position_id, price_version_id, currency, agreed_amount_snapshot, package_total_snapshot, source_type) VALUES ('T-X1', pg_temp.u('73'), pg_temp.u('50'), pg_temp.u('60'), 'NPR', 1, 1, 'REFERRED')$q$, 'chk_application_source');
-SELECT pg_temp.must_fail('Application: DIRECT with a partner is rejected',
-  $q$INSERT INTO application (code, candidate_id, position_id, price_version_id, currency, agreed_amount_snapshot, package_total_snapshot, source_type, referral_partner_id) VALUES ('T-X2', pg_temp.u('73'), pg_temp.u('50'), pg_temp.u('60'), 'NPR', 1, 1, 'DIRECT', pg_temp.u('81'))$q$, 'chk_application_source');
-SELECT pg_temp.must_fail('Application: ON_HOLD without a reason is rejected',
-  $q$INSERT INTO application (code, candidate_id, position_id, price_version_id, currency, agreed_amount_snapshot, package_total_snapshot, lifecycle_status) VALUES ('T-X3', pg_temp.u('73'), pg_temp.u('50'), pg_temp.u('60'), 'NPR', 1, 1, 'ON_HOLD')$q$, 'chk_application_hold');
-SELECT pg_temp.must_fail('Application: second open application for same candidate and position is rejected',
-  $q$INSERT INTO application (code, candidate_id, position_id, price_version_id, currency, agreed_amount_snapshot, package_total_snapshot) VALUES ('T-X4', pg_temp.u('71'), pg_temp.u('50'), pg_temp.u('60'), 'NPR', 1, 1)$q$, 'uq_application_open_per_position');
-SELECT pg_temp.must_fail('Application: price snapshot cannot be edited',
-  $q$UPDATE application SET agreed_amount_snapshot = 1 WHERE id = pg_temp.u('91')$q$, 'cannot be changed');
+INSERT INTO country (id, name, iso2, iso3) VALUES
+  (900001, 'Test Country A', 'TA', 'TAA'),
+  (900002, 'Test Country B', 'TB', 'TBB');
 
--- Candidate receipts
-SELECT pg_temp.must_fail('Receipt: instalment of another application is rejected',
-  $q$INSERT INTO candidate_payment (application_id, installment_id, amount, currency, received_on, method, receipt_number, payer_name) VALUES (pg_temp.u('92'), pg_temp.u('d1'), 100, 'NPR', '2026-11-20', 'CASH', 'T-R2', 'X')$q$, 'fk_payment_installment_same_application');
-SELECT pg_temp.must_fail('Receipt: negative amount without a reversal link is rejected',
-  $q$INSERT INTO candidate_payment (application_id, amount, currency, received_on, method, receipt_number, payer_name) VALUES (pg_temp.u('91'), -5, 'NPR', '2026-11-20', 'CASH', 'T-R3', 'X')$q$, 'chk_payment_sign');
-SELECT pg_temp.must_fail('Receipt: posted receipt cannot be deleted',
-  $q$DELETE FROM candidate_payment WHERE id = pg_temp.u('a1')$q$, 'cannot be deleted');
-SELECT pg_temp.must_fail('Receipt: posted amount cannot be edited',
-  $q$UPDATE candidate_payment SET amount = 1 WHERE id = pg_temp.u('a1')$q$, 'cannot be changed');
-INSERT INTO candidate_payment (application_id, amount, currency, received_on, method, receipt_number, payer_name, reverses_payment_id, reversal_reason)
-  VALUES (pg_temp.u('91'), -50000, 'NPR', '2026-11-21', 'CASH', 'T-R4', 'Test Payer', pg_temp.u('a1'), 'Entered in error');
-SELECT pg_temp.must_fail('Receipt: the same receipt cannot be reversed twice',
-  $q$INSERT INTO candidate_payment (application_id, amount, currency, received_on, method, receipt_number, payer_name, reverses_payment_id) VALUES (pg_temp.u('91'), -1, 'NPR', '2026-11-21', 'CASH', 'T-R5', 'X', pg_temp.u('a1'))$q$, 'reverses_payment_id');
+INSERT INTO overseas_agency (id, country_id, name, status) VALUES (900001, 900001, 'Test Agency', 'ACTIVE');
+INSERT INTO company (id, country_id, name, status) VALUES (900001, 900002, 'Test Company', 'ACTIVE');
+INSERT INTO agency_company_link (id, agency_id, company_id, started_at, status) VALUES (900001, 900001, 900001, '2026-01-01', 'ACTIVE');
+INSERT INTO demand (id, agency_company_link_id, demand_reference, received_at, status) VALUES (900001, 900001, 'TEST-DEMAND-001', '2026-01-05', 'ACTIVE');
+INSERT INTO job_title (id, name, active) VALUES (900001, 'TEST Cook', true);
+INSERT INTO job_posting (id, demand_id, job_title_id, destination_country_id, vacancies, salary_amount, salary_currency, status)
+  VALUES (900001, 900001, 900001, 900002, 5, 85000, 'NPR', 'ACTIVE');
+INSERT INTO job_price_version (id, job_posting_id, standard_amount, currency, effective_from)
+  VALUES (900001, 900001, 10000, 'NPR', '2026-01-01');
 
--- Shared expense allocation
-INSERT INTO company_expense (id, category_id, expense_date, amount, currency, payee, payment_method, description) VALUES (pg_temp.u('e2'), pg_temp.u('c0'), '2026-11-20', 500, 'NPR', 'Clinic', 'CASH', 'Medical');
-INSERT INTO expense_allocation (expense_id, application_id, allocated_amount) VALUES (pg_temp.u('e2'), pg_temp.u('92'), 500);
-INSERT INTO expense_allocation (expense_id, application_id, allocated_amount) VALUES (pg_temp.u('e1'), pg_temp.u('91'), 600);
-SELECT pg_temp.must_fail('Allocation: total above the expense amount is rejected',
-  $q$INSERT INTO expense_allocation (expense_id, application_id, allocated_amount) VALUES (pg_temp.u('e1'), pg_temp.u('92'), 600)$q$, 'would exceed');
-INSERT INTO expense_allocation (expense_id, application_id, allocated_amount) VALUES (pg_temp.u('e1'), pg_temp.u('92'), 400);
+INSERT INTO candidate (id, candidate_code, first_name, last_name, phone, status)
+  VALUES (900001, 'TEST-C-001', 'Test', 'Candidate', '9800000001', 'ACTIVE');
+INSERT INTO referral_partner (id, name, status) VALUES (900001, 'TEST Partner', 'ACTIVE');
+INSERT INTO stored_file (id, storage_key, original_file_name, mime_type, file_size, uploaded_by_id)
+  VALUES (900001, 'test/passport-001.pdf', 'passport.pdf', 'application/pdf', 1024, 900001);
+INSERT INTO candidate_passport (id, candidate_id, stored_file_id, passport_number_cipher, passport_lookup_hash, issue_date, expiry_date, is_current)
+  VALUES (900001, 900001, 900001, 'TEST-CIPHER', 'TEST-PASSPORT-LOOKUP-001', '2022-01-01', '2032-01-01', true);
 
--- Settlement and refunds
-SELECT pg_temp.must_fail('Refund: not allowed before the settlement is approved',
-  $q$INSERT INTO candidate_refund (settlement_id, amount, currency, paid_on, method) VALUES (pg_temp.u('f1'), 100, 'NPR', '2026-11-22', 'BANK')$q$, 'approved settlement');
-UPDATE candidate_settlement SET status = 'APPROVED' WHERE id = pg_temp.u('f1');
-SELECT pg_temp.must_fail('Settlement: a second approved settlement for the application is rejected',
-  $q$INSERT INTO candidate_settlement (application_id, revision_no, stop_reason, status, currency, received_total_snapshot) VALUES (pg_temp.u('91'), 2, 'Again', 'APPROVED', 'NPR', 1)$q$, 'uq_settlement_one_approved');
-SELECT pg_temp.must_fail('Refund: amount above the approved refund due is rejected',
-  $q$INSERT INTO candidate_refund (settlement_id, amount, currency, paid_on, method) VALUES (pg_temp.u('f1'), 60000, 'NPR', '2026-11-22', 'BANK')$q$, 'would exceed');
-INSERT INTO candidate_refund (settlement_id, amount, currency, paid_on, method) VALUES (pg_temp.u('f1'), 20000, 'NPR', '2026-11-22', 'BANK');
-SELECT pg_temp.must_fail('Refund: partial refunds cannot add up above the refund due',
-  $q$INSERT INTO candidate_refund (settlement_id, amount, currency, paid_on, method) VALUES (pg_temp.u('f1'), 40000, 'NPR', '2026-11-23', 'BANK')$q$, 'would exceed');
-SELECT pg_temp.must_fail('Settlement line: expense type without an expense is rejected',
-  $q$INSERT INTO settlement_line (settlement_id, application_id, line_type, amount, basis) VALUES (pg_temp.u('f1'), pg_temp.u('91'), 'EXPENSE', 100, 'Test')$q$, 'chk_line_type');
-SELECT pg_temp.must_fail('Settlement line: expense allocated only to another application is rejected',
-  $q$INSERT INTO settlement_line (settlement_id, application_id, expense_id, line_type, amount, basis) VALUES (pg_temp.u('f1'), pg_temp.u('91'), pg_temp.u('e2'), 'EXPENSE', 100, 'Test')$q$, 'fk_line_expense_same_application');
-INSERT INTO settlement_line (settlement_id, application_id, expense_id, line_type, amount, basis) VALUES (pg_temp.u('f1'), pg_temp.u('91'), pg_temp.u('e1'), 'EXPENSE', 100, 'Test');
+INSERT INTO application (id, candidate_id, referral_partner_id, used_passport_id, application_code, source_type, status, agreed_base_amount, agreed_total_snapshot, currency)
+  VALUES (900001, 900001, 900001, 900001, 'TEST-APP-001', 'REFERRED', 'ACTIVE', 10000, 10000, 'NPR');
+INSERT INTO application_job_preference (application_id, job_posting_id, preference_order, outcome)
+  VALUES (900001, 900001, 1, 'SELECTED');
+UPDATE application SET selected_job_posting_id = 900001 WHERE id = 900001;
 
--- Agent commission
-SELECT pg_temp.must_fail('Commission: a different agent than the application source is rejected',
-  $q$INSERT INTO partner_commission (application_id, partner_id, agreed_amount, currency) VALUES (pg_temp.u('92'), pg_temp.u('82'), 1, 'NPR')$q$, 'fk_commission_same_partner');
-SELECT pg_temp.must_fail('Commission: payment before approval is rejected',
-  $q$INSERT INTO commission_payment (commission_id, amount, currency, paid_on, method) VALUES (pg_temp.u('b1'), 1000, 'NPR', '2026-11-22', 'BANK')$q$, 'after it is approved');
-UPDATE partner_commission SET approval_status = 'APPROVED' WHERE id = pg_temp.u('b1');
-INSERT INTO commission_payment (commission_id, amount, currency, paid_on, method) VALUES (pg_temp.u('b1'), 30000, 'NPR', '2026-11-22', 'BANK');
-SELECT pg_temp.must_fail('Commission: payments above the agreed amount are rejected',
-  $q$INSERT INTO commission_payment (commission_id, amount, currency, paid_on, method) VALUES (pg_temp.u('b1'), 30000, 'NPR', '2026-11-23', 'BANK')$q$, 'would exceed');
+INSERT INTO payment_plan_template (id, name, min_total_amount, max_total_amount, currency, status)
+  VALUES (900001, 'TEST Plan', 0, 100000, 'NPR', 'ACTIVE');
+INSERT INTO payment_plan_stage (id, payment_plan_template_id, sequence_number, milestone_name, trigger_event, percentage) VALUES
+  (900001, 900001, 1, 'Offer letter', 'OFFER_LETTER_RECEIVED', 50),
+  (900002, 900001, 2, 'Flight', 'FLIGHT', 50);
+INSERT INTO application_payment_plan (id, application_id, payment_plan_template_id, agreed_amount_snapshot, currency)
+  VALUES (900001, 900001, 900001, 10000, 'NPR');
+INSERT INTO application_installment (id, application_payment_plan_id, sequence_number, milestone_name_snapshot, percentage_snapshot, amount_due) VALUES
+  (900001, 900001, 1, 'Offer letter', 50, 5000),
+  (900002, 900001, 2, 'Flight', 50, 5000);
 
-SELECT CASE WHEN ok THEN 'PASS' ELSE 'FAIL' END AS result, label, CASE WHEN ok THEN '' ELSE left(detail, 120) END AS why
-FROM test_results ORDER BY ok, label;
+INSERT INTO candidate_payment (id, application_id, amount_received, currency, payment_method)
+  VALUES (900001, 900001, 5000, 'NPR', 'CASH');
+INSERT INTO payment_allocation (id, candidate_payment_id, installment_id, amount)
+  VALUES (900001, 900001, 900001, 5000);
+
+INSERT INTO expense_category (id, name, scope) VALUES
+  (900001, 'TEST Company category', 'COMPANY'),
+  (900002, 'TEST Application category', 'BOTH');
+INSERT INTO company_expense (id, application_id, expense_category_id, description, amount, currency, expense_date, payment_status, paid_at)
+  VALUES (900001, 900001, 900002, 'TEST application expense', 1000, 'NPR', '2026-02-01', 'PAID', '2026-02-01');
+INSERT INTO company_expense (id, expense_category_id, description, amount, currency, expense_date, payment_status, paid_at)
+  VALUES (900002, 900001, 'TEST company expense', 2000, 'NPR', '2026-02-01', 'PAID', '2026-02-01');
+INSERT INTO application_additional_charge (id, application_id, company_expense_id, description, amount, currency, status)
+  VALUES (900001, 900001, 900001, 'TEST charge', 1000, 'NPR', 'PAID');
+INSERT INTO candidate_payment (id, application_id, amount_received, currency, payment_method)
+  VALUES (900002, 900001, 1000, 'NPR', 'CASH');
+INSERT INTO payment_allocation (id, candidate_payment_id, additional_charge_id, amount)
+  VALUES (900002, 900002, 900001, 1000);
+
+INSERT INTO application_settlement (id, application_id, reason, total_received_snapshot, total_deductions, refund_due, currency)
+  VALUES (900001, 900001, 'TEST stop', 6000, 1000, 1000, 'NPR');
+INSERT INTO refund_payment (id, settlement_id, amount_refunded, currency)
+  VALUES (900001, 900001, 500, 'NPR');
+INSERT INTO partner_commission (id, application_id, referral_partner_id, agreed_amount, currency)
+  VALUES (900001, 900001, 900001, 2000, 'NPR');
+INSERT INTO commission_payment (id, commission_id, amount_paid, currency)
+  VALUES (900001, 900001, 1000, 'NPR');
+
+SELECT pg_temp.must_fail('Agency link: overlapping period is rejected',
+  $q$INSERT INTO agency_company_link (agency_id, company_id, started_at, status) VALUES (900001, 900001, '2026-02-01', 'ACTIVE')$q$,
+  'agency_company_link_no_overlap');
+
+SELECT pg_temp.must_fail('Price version: overlapping period is rejected',
+  $q$INSERT INTO job_price_version (job_posting_id, standard_amount, currency, effective_from) VALUES (900001, 9000, 'NPR', '2026-02-01')$q$,
+  'job_price_version_no_overlap');
+
+SELECT pg_temp.must_fail('Passport: only one current passport per candidate',
+  $q$INSERT INTO candidate_passport (candidate_id, stored_file_id, passport_number_cipher, passport_lookup_hash, issue_date, expiry_date, is_current) VALUES (900001, 900001, 'X', 'TEST-PASSPORT-LOOKUP-002', '2022-01-01', '2032-01-01', true)$q$,
+  'candidate_passport_one_current_per_candidate');
+
+SELECT pg_temp.must_fail('Application document: only one current version per type',
+  $q$INSERT INTO application_document (application_id, stored_file_id, document_type, verification_status, version_number, is_current) VALUES (900001, 900001, 'PCC', 'PENDING', 1, true), (900001, 900001, 'PCC', 'PENDING', 2, true)$q$,
+  'application_document_one_current_type_per_application');
+
+SELECT pg_temp.must_fail('Application: selected posting must be a preference',
+  $q$INSERT INTO application (id, candidate_id, selected_job_posting_id, application_code, source_type, currency) VALUES (900002, 900001, 900001, 'TEST-APP-002', 'DIRECT', 'NPR')$q$,
+  'application_id_selected_job_posting_id_fkey');
+
+SELECT pg_temp.must_fail('Payment: negative receipt is rejected',
+  $q$INSERT INTO candidate_payment (application_id, amount_received, currency) VALUES (900001, -1, 'NPR')$q$,
+  'candidate_payment_non_negative');
+
+SELECT pg_temp.must_fail('Allocation: exactly one target is required',
+  $q$INSERT INTO payment_allocation (candidate_payment_id, installment_id, additional_charge_id, amount) VALUES (900001, 900001, 900001, 1)$q$,
+  'payment_allocation_single_target');
+
+SELECT pg_temp.must_fail_deferred('Allocation: receipt total must be fully allocated',
+  $q$INSERT INTO candidate_payment (id, application_id, amount_received, currency) VALUES (900003, 900001, 100, 'NPR')$q$,
+  'payment allocations must equal receipt total');
+
+SELECT pg_temp.must_fail_deferred('Allocation: installment cannot be over-allocated',
+  $q$INSERT INTO candidate_payment (id, application_id, amount_received, currency) VALUES (900003, 900001, 6000, 'NPR'); INSERT INTO payment_allocation (candidate_payment_id, installment_id, amount) VALUES (900003, 900001, 6000)$q$,
+  'installment is over-allocated');
+
+SELECT pg_temp.must_fail_deferred('Payment plan: active stages must total 100 percent',
+  $q$INSERT INTO payment_plan_stage (payment_plan_template_id, sequence_number, milestone_name, percentage) VALUES (900001, 3, 'Extra', 10)$q$,
+  'active payment plan stages must total 100 percent');
+
+SELECT pg_temp.must_fail_deferred('Application plan: installments must match agreed amount',
+  $q$INSERT INTO application_installment (application_payment_plan_id, sequence_number, milestone_name_snapshot, percentage_snapshot, amount_due) VALUES (900001, 3, 'Extra', 10, 1000)$q$,
+  'application installments must total 100 percent');
+
+SELECT pg_temp.must_fail_deferred('Refund: payments cannot exceed refund due',
+  $q$INSERT INTO refund_payment (settlement_id, amount_refunded, currency) VALUES (900001, 600, 'NPR')$q$,
+  'refund payments exceed refund due');
+
+SELECT pg_temp.must_fail_deferred('Commission: payments cannot exceed agreed amount',
+  $q$INSERT INTO commission_payment (commission_id, amount_paid, currency) VALUES (900001, 1500, 'NPR')$q$,
+  'commission payments exceed agreed commission');
+
+SELECT pg_temp.must_fail('Expense category: company scope cannot be used for an application expense',
+  $q$INSERT INTO company_expense (application_id, expense_category_id, description, amount, currency, expense_date, payment_status) VALUES (900001, 900001, 'TEST bad scope', 1, 'NPR', '2026-03-01', 'PAID')$q$,
+  'company-scope category cannot be used for an application expense');
+
+SELECT pg_temp.must_fail('Additional charge: linked expense must belong to the same application',
+  $q$INSERT INTO application_additional_charge (application_id, company_expense_id, description, amount, currency) VALUES (900002, 900001, 'TEST wrong application', 1, 'NPR')$q$,
+  'linked company expense must belong to the same application');
+
+SELECT 'PASS' AS result, label, '' AS why FROM test_results WHERE ok
+UNION ALL
+SELECT 'FAIL' AS result, label, left(detail, 140) AS why FROM test_results WHERE NOT ok
+ORDER BY label;
+
 SELECT count(*) FILTER (WHERE ok) AS passed, count(*) FILTER (WHERE NOT ok) AS failed FROM test_results;
+
+DO $$
+DECLARE failed_count integer;
+DECLARE failed_details text;
+BEGIN
+  SELECT count(*) INTO failed_count FROM test_results WHERE NOT ok;
+  IF failed_count > 0 THEN
+    SELECT string_agg(label || ': ' || detail, E'; ') INTO failed_details FROM test_results WHERE NOT ok;
+    RAISE EXCEPTION '% database self-tests failed: %', failed_count, failed_details;
+  END IF;
+END $$;
 
 ROLLBACK;

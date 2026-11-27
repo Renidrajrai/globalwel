@@ -4,13 +4,20 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-  "dev": "tsx watch src/server.ts",
-  "typecheck": "tsc --noEmit",
-  "seed": "tsx scripts/seed.ts",
-  "test:origin": "tsx scripts/origin-smoke.ts",
+    "dev": "tsx watch src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "seed": "tsx scripts/seed.ts",
+    "db:format": "prisma format",
+    "db:validate": "prisma validate",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "db:status": "prisma migrate status",
+    "db:test": "prisma db execute --file ../db/tests.sql --schema prisma/schema.prisma",
+    "db:verify": "npm run db:validate && npm run db:status && npm run db:test",
+    "test:origin": "tsx scripts/origin-smoke.ts",
     "test:search": "tsx scripts/candidate-search-smoke.ts",
-    "test:catalogue": "tsx scripts/catalogue-smoke.ts"
-
+    "test:catalogue": "tsx scripts/catalogue-smoke.ts",
+    "test:api": "tsx scripts/api-smoke.ts"
   },
   "keywords": [],
   "author": "",

@@ -1,316 +1,223 @@
 import { Router } from 'express';
+import { Prisma } from '@prisma/client';
 import { z } from 'zod';
-import { PayerType, Prisma } from '@prisma/client';
 import { prisma } from '../db';
-import { requirePermission } from '../auth/middleware';
+import { requireRole } from '../auth/middleware';
 import { HttpError } from '../lib/http';
-import { h, parse, actorId, A } from '../lib/routeKit';
-import { dateKey, isRealDate, todayKathmandu, toDateOnly } from '../lib/dates';
-import { CANDIDATE_PAYER } from '../lib/catalogueRules';
-import { decideApproval } from '../lib/approvals';
-import { decryptPassport } from '../lib/passport';
+import { A, h, idOf, parse, serialize } from '../lib/routeKit';
+import { isRealDate, toDateOnly } from '../lib/dates';
+import { availablePostingWhere, currentPriceWhere, sumComponents } from '../lib/catalogueRules';
 import { nextDemandReference } from '../lib/demandReference';
-import { resolveJobTitle } from '../lib/jobTitles';
 
 export const catalogueRouter = Router();
-const REQUIRE_COMPLIANCE_REF = true;
-const uuid = z.string().uuid();
-const blankToNull = (v: unknown) => (v === '' ? null : v);
+const ROLES = ['CEO', 'STAFF'] as const;
 
-catalogueRouter.get('/meta', requirePermission('catalogue.read'), h(async (_req, res) => {
-  res.json({ data: {
-    payerTypes: Object.values(PayerType),
-    candidatePayer: CANDIDATE_PAYER,
-  } });
-}));
-
-const demandWizardBody = z.object({
-  employerId: z.string().uuid(), destinationCountryId: z.string().uuid(), overseasAgencyId: z.string().uuid(),
-  expiresOn: z.preprocess(blankToNull, z.string().refine(isRealDate, 'Enter a valid date.').nullish()),
-  positions: z.array(z.object({
-    jobTitleId: z.string().uuid().optional(),
-    newJobTitle: z.string().trim().min(2).max(100).optional(),
-    vacancies: z.coerce.number().int().min(1).max(100000),
-    salaryAmount: z.preprocess(blankToNull, z.coerce.number().nonnegative().nullish()),
-    salaryCurrency: z.string().trim().length(3).transform((v) => v.toUpperCase()),
-    terms: z.preprocess(blankToNull, z.string().trim().max(2000).nullish()),
-    priceAmount: z.coerce.number().min(0).max(10_000_000_000),
-    priceCurrency: z.string().trim().length(3).transform((v) => v.toUpperCase()),
-  }).refine((position) => Boolean(position.jobTitleId) !== Boolean(position.newJobTitle), { message: 'Choose an existing title or enter a new title.', path: ['jobTitleId'] })).min(1).max(50),
+const int = z.coerce.number().int().positive();
+const date = z.string().refine(isRealDate, 'Enter a valid date.');
+const money = z.coerce.number().nonnegative();
+const currency = z.string().trim().length(3).transform((value) => value.toUpperCase());
+const component = z.object({ name: z.string().trim().min(2).max(100), amount: money, description: z.string().trim().max(500).nullish() });
+const priceInput = z.object({
+  standardAmount: money,
+  currency,
+  effectiveFrom: date,
+  effectiveTo: z.preprocess((value) => value || null, date.nullable()),
+  notes: z.string().trim().max(1000).nullish(),
+  components: z.array(component).min(1).max(50),
 });
 
-catalogueRouter.post('/demands/with-positions', requirePermission('catalogue.manage'), h(async (req, res) => {
-  const b = parse(demandWizardBody, req.body);
-  const [employer, country, agency] = await Promise.all([
-    prisma.employer.findUnique({ where: { id: b.employerId }, include: { overseasAgencies: true, destinationCountries: true, jobTitles: true } }),
-    prisma.country.findUnique({ where: { id: b.destinationCountryId } }),
-    prisma.overseasAgency.findUnique({ where: { id: b.overseasAgencyId }, include: { employers: true } }),
+function assertPrice(body: z.infer<typeof priceInput>) {
+  const standard = new Prisma.Decimal(String(body.standardAmount));
+  const sum = sumComponents(body.components.map((item) => ({ amount: new Prisma.Decimal(String(item.amount)) })));
+  if (!standard.eq(sum)) throw new HttpError(400, 'Price components must add up to the standard amount.');
+}
+
+catalogueRouter.use(requireRole(...ROLES));
+
+catalogueRouter.get('/options', h(async (_req, res) => {
+  const [countries, agencies, companies, links, jobTitles] = await Promise.all([
+    prisma.country.findMany({ where: { active: true }, select: { id: true, name: true, iso2: true, iso3: true }, orderBy: { name: 'asc' } }),
+    prisma.overseasAgency.findMany({ where: { status: 'ACTIVE' }, select: { id: true, name: true, countryId: true }, orderBy: { name: 'asc' } }),
+    prisma.company.findMany({ where: { status: 'ACTIVE' }, select: { id: true, name: true, countryId: true }, orderBy: { name: 'asc' } }),
+    prisma.agencyCompanyLink.findMany({ where: { status: 'ACTIVE' }, select: { id: true, agencyId: true, companyId: true, startedAt: true }, orderBy: { startedAt: 'desc' } }),
+    prisma.jobTitle.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
   ]);
-  if (!employer?.active) throw new HttpError(400, 'Choose an active employer.', { employerId: 'Employer is unavailable.' });
-  if (!country?.active) throw new HttpError(400, 'Choose an active destination country.', { destinationCountryId: 'Country is unavailable.' });
-  if (!agency?.active) throw new HttpError(400, 'Choose an active overseas agency.', { overseasAgencyId: 'Agency is unavailable.' });
-  const associatedEmployerIds = agency.employers.map((link) => link.employerId);
-  const associatedAgencyIds = employer.overseasAgencies.map((link) => link.overseasAgencyId);
-  if (!associatedEmployerIds.includes(employer.id) || !associatedAgencyIds.includes(agency.id))
-    throw new HttpError(400, 'Choose a company associated with this overseas agency.', { employerId: 'Company is not linked to this agency.' });
-  if (employer.destinationCountries.length && !employer.destinationCountries.some((link) => link.countryId === country.id))
-    throw new HttpError(400, 'Choose a destination configured for this company.', { destinationCountryId: 'Company is not linked to this destination.' });
+  res.json({ data: { countries, agencies, companies, links, jobTitles } });
+}));
+
+const linkBody = z.object({
+  agencyId: int,
+  companyId: int,
+  startedAt: date,
+  endedAt: z.preprocess((value) => value || null, date.nullable()),
+  status: z.string().trim().min(2).max(30).default('ACTIVE'),
+  notes: z.string().trim().max(1000).nullish(),
+});
+
+catalogueRouter.post('/links', h(async (req, res) => {
+  const body = parse(linkBody, req.body);
+  const link = await prisma.agencyCompanyLink.create({ data: {
+    ...body, startedAt: toDateOnly(body.startedAt), endedAt: body.endedAt ? toDateOnly(body.endedAt) : null,
+  }, include: { agency: true, company: true } });
+  await A(req, 'AGENCY_COMPANY_LINK_CREATED', 'agency_company_link', link.id);
+  res.status(201).json({ data: serialize(link) });
+}));
+
+catalogueRouter.get('/links/history', h(async (req, res) => {
+  const agencyId = req.query.agencyId ? Number(req.query.agencyId) : undefined;
+  const companyId = req.query.companyId ? Number(req.query.companyId) : undefined;
+  const data = await prisma.agencyCompanyLink.findMany({
+    where: { ...(agencyId ? { agencyId } : {}), ...(companyId ? { companyId } : {}) },
+    orderBy: [{ agencyId: 'asc' }, { startedAt: 'desc' }],
+    include: { agency: true, company: true, _count: { select: { demands: true } } },
+  });
+  res.json({ data: serialize(data) });
+}));
+
+catalogueRouter.patch('/links/:id', h(async (req, res) => {
+  const body = parse(linkBody.partial(), req.body);
+  const link = await prisma.agencyCompanyLink.update({ where: { id: idOf(req.params.id) }, data: {
+    ...body,
+    ...(body.startedAt ? { startedAt: toDateOnly(body.startedAt) } : {}),
+    ...(body.endedAt ? { endedAt: toDateOnly(body.endedAt) } : {}),
+  } });
+  await A(req, 'AGENCY_COMPANY_LINK_UPDATED', 'agency_company_link', link.id);
+  res.json({ data: serialize(link) });
+}));
+
+const postingInput = z.object({
+  jobTitleId: int,
+  destinationCountryId: z.preprocess((value) => value || null, int.nullable()),
+  vacancies: z.coerce.number().int().min(0),
+  salaryAmount: money,
+  salaryCurrency: currency,
+  requirements: z.string().trim().max(2000).nullish(),
+  price: priceInput,
+});
+
+const demandBody = z.object({
+  linkId: int,
+  demandReference: z.string().trim().min(3).max(50).optional(),
+  externalReference: z.string().trim().max(100).nullish(),
+  receivedAt: date,
+  expiresAt: z.preprocess((value) => value || null, date.nullable()),
+  status: z.string().trim().min(2).max(30).default('ACTIVE'),
+  notes: z.string().trim().max(2000).nullish(),
+  postings: z.array(postingInput).min(1).max(50),
+});
+
+catalogueRouter.post('/demands/with-postings', h(async (req, res) => {
+  const body = parse(demandBody, req.body);
+  for (const posting of body.postings) assertPrice(posting.price);
+
   const demand = await prisma.$transaction(async (tx) => {
-    const resolved = [];
-    for (const item of b.positions) resolved.push(await resolveJobTitle(tx, item));
-    const titleIds = resolved.map((title) => title.id);
-    if (new Set(titleIds).size !== titleIds.length) throw new HttpError(400, 'The same job title is listed twice. Combine worker quantities into one position.', { positions: 'Duplicate job title.' });
-    await tx.employerJobTitle.createMany({ data: titleIds.map((jobTitleId) => ({ employerId: employer.id, jobTitleId })), skipDuplicates: true });
-    const created = await tx.jobDemand.create({ data: {
-      employerId: employer.id, destinationCountryId: country.id, overseasAgencyId: agency.id, reference: await nextDemandReference(tx),
-      expiresOn: b.expiresOn ? toDateOnly(b.expiresOn) : null,
-      approvalStatus: 'APPROVED',
+    const link = await tx.agencyCompanyLink.findUnique({ where: { id: body.linkId } });
+    if (!link || link.status !== 'ACTIVE') throw new HttpError(400, 'Choose an active agency-company link.', { linkId: 'Not available.' });
+    if (body.expiresAt && body.expiresAt < body.receivedAt) throw new HttpError(400, 'Expiry cannot be before the received date.', { expiresAt: 'Invalid date.' });
+    for (const [index, posting] of body.postings.entries()) {
+      const [title, country] = await Promise.all([
+        tx.jobTitle.findUnique({ where: { id: posting.jobTitleId } }),
+        posting.destinationCountryId ? tx.country.findUnique({ where: { id: posting.destinationCountryId } }) : Promise.resolve(null),
+      ]);
+      if (!title?.active) throw new HttpError(400, 'A job title is inactive.', { [`postings.${index}.jobTitleId`]: 'Not available.' });
+      if (posting.destinationCountryId && !country?.active)
+        throw new HttpError(400, 'A destination country is inactive.', { [`postings.${index}.destinationCountryId`]: 'Not available.' });
+    }
+
+    const created = await tx.demand.create({ data: {
+      agencyCompanyLinkId: body.linkId,
+      demandReference: body.demandReference ?? nextDemandReference(),
+      externalReference: body.externalReference ?? null,
+      receivedAt: toDateOnly(body.receivedAt),
+      expiresAt: body.expiresAt ? toDateOnly(body.expiresAt) : null,
+      status: body.status,
+      notes: body.notes ?? null,
     } });
-    for (const [index, item] of b.positions.entries()) {
-      const position = await tx.jobPosition.create({ data: {
-        demandId: created.id, destinationCountryId: country.id, cityId: null, jobTitleId: titleIds[index],
-        vacancies: item.vacancies, salaryAmount: item.salaryAmount ?? null,
-        salaryCurrency: item.salaryAmount == null ? null : item.salaryCurrency, terms: item.terms ?? null,
+
+    for (const posting of body.postings) {
+      const row = await tx.jobPosting.create({ data: {
+        demandId: created.id,
+        jobTitleId: posting.jobTitleId,
+        destinationCountryId: posting.destinationCountryId,
+        vacancies: posting.vacancies,
+        salaryAmount: posting.salaryAmount,
+        salaryCurrency: posting.salaryCurrency,
+        requirements: posting.requirements ?? null,
       } });
       const price = await tx.jobPriceVersion.create({ data: {
-        positionId: position.id, currency: item.priceCurrency, effectiveFrom: toDateOnly(todayKathmandu()),
-        approvalStatus: 'APPROVED', approvedById: actorId(req), changeReason: 'Initial demand setup',
+        jobPostingId: row.id,
+        standardAmount: posting.price.standardAmount,
+        currency: posting.price.currency,
+        effectiveFrom: toDateOnly(posting.price.effectiveFrom),
+        effectiveTo: posting.price.effectiveTo ? toDateOnly(posting.price.effectiveTo) : null,
+        notes: posting.price.notes ?? null,
       } });
-      await tx.priceComponent.create({ data: {
-        priceVersionId: price.id, componentType: 'Recruitment package', payer: PayerType.CANDIDATE, amount: item.priceAmount,
-      } });
+      await tx.priceComponent.createMany({ data: posting.price.components.map((item) => ({
+        jobPriceVersionId: price.id, name: item.name, amount: item.amount, description: item.description ?? null,
+      })) });
     }
     return created;
   });
-  await A(req, 'RECRUITMENT_DEMAND_WIZARD_CREATED', 'job_demand', demand.id, {
-    positions: b.positions.length, destinationCountryId: country.id, overseasAgencyId: agency.id,
-    approvalStatus: demand.approvalStatus,
-  });
-  res.status(201).json({ data: { id: demand.id, reference: demand.reference, approvalStatus: demand.approvalStatus } });
+  await A(req, 'DEMAND_CREATED_WITH_POSTINGS', 'demand', demand.id);
+  res.status(201).json({ data: { id: demand.id, demandReference: demand.demandReference } });
 }));
 
-const xmlText = (value: unknown) => String(value ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&apos;');
-const xmlCell = (value: unknown, type = 'String') => `<Cell><Data ss:Type="${type}">${xmlText(value)}</Data></Cell>`;
+catalogueRouter.get('/demands/:id/postings', h(async (req, res) => {
+  const demandId = idOf(req.params.id);
+  if (!(await prisma.demand.findUnique({ where: { id: demandId }, select: { id: true } })))
+    throw new HttpError(404, 'Demand not found.');
+  const data = await prisma.jobPosting.findMany({
+    where: { demandId }, orderBy: { id: 'asc' },
+    include: { jobTitle: true, destinationCountry: true, priceVersions: { include: { components: true }, orderBy: { effectiveFrom: 'desc' } } },
+  });
+  res.json({ data: serialize(data) });
+}));
 
-catalogueRouter.get('/demands/:id/selection-list', requirePermission('export.run', 'passport.view_number'), h(async (req, res) => {
-  const demand = await prisma.jobDemand.findUnique({ where: { id: req.params.id }, include: {
-    employer: true, overseasAgency: true,
-    positions: { include: { jobTitle: true, applications: { where: { selectedAt: { not: null } }, include: {
-      candidate: { include: { refer: true, passports: { where: { isCurrent: true }, select: { passportNumberCipher: true }, take: 1 } } },
-      referralPartner: true,
-    } } } },
+catalogueRouter.get('/postings/available', h(async (_req, res) => {
+  const rows = await prisma.jobPosting.findMany({
+    where: availablePostingWhere(), take: 500,
+    include: {
+      jobTitle: true,
+      demand: { include: { link: { include: { agency: true, company: true } } } },
+      destinationCountry: true,
+      priceVersions: { where: currentPriceWhere(), orderBy: { effectiveFrom: 'desc' }, take: 1, include: { components: true } },
+      _count: { select: { selectedApplications: true } },
+    },
+  });
+  const data = rows.filter((row) => row.priceVersions.length).map((row) => ({
+    id: row.id,
+    label: `${row.jobTitle.name} · ${row.demand.link.company.name}`,
+    vacancies: row.vacancies - row._count.selectedApplications,
+    currency: row.priceVersions[0]!.currency,
+    standardAmount: row.priceVersions[0]!.standardAmount.toString(),
+  }));
+  res.json({ data: serialize(data) });
+}));
+
+catalogueRouter.post('/postings/:id/price-versions', h(async (req, res) => {
+  const body = parse(priceInput, req.body);
+  assertPrice(body);
+  const jobPostingId = idOf(req.params.id);
+  if (!(await prisma.jobPosting.findUnique({ where: { id: jobPostingId }, select: { id: true } })))
+    throw new HttpError(404, 'Job posting not found.');
+  const price = await prisma.jobPriceVersion.create({ data: {
+    jobPostingId,
+    standardAmount: body.standardAmount,
+    currency: body.currency,
+    effectiveFrom: toDateOnly(body.effectiveFrom),
+    effectiveTo: body.effectiveTo ? toDateOnly(body.effectiveTo) : null,
+    notes: body.notes ?? null,
+    components: { create: body.components.map((item) => ({ name: item.name, amount: item.amount, description: item.description ?? null })) },
   } });
-  if (!demand) throw new HttpError(404, 'Demand not found.');
-  const selected = demand.positions.flatMap((position) => position.applications.map((application) => ({ position, application })));
-  const title = `${selected.length} PAX SELECTION OF ${demand.employer.legalName}${demand.overseasAgency ? ` (${demand.overseasAgency.name})` : ''}`;
-  const headers = ['S.N', 'Name', 'PP No', 'Company', 'Trade', 'Next to Kin', 'Contact', 'Overseas Agency', 'Refer', 'Photo', 'PCC', 'Medical', 'Selected Date', 'Remarks'];
-  const dataRows = selected.map(({ position, application }, index) => {
-    const candidate = application.candidate;
-    const passport = candidate.passports[0]?.passportNumberCipher ? decryptPassport(candidate.passports[0].passportNumberCipher) : '';
-    return `<Row>${[
-      xmlCell(index + 1, 'Number'), xmlCell(candidate.fullName), xmlCell(passport), xmlCell(demand.employer.legalName), xmlCell(position.jobTitle.title),
-      xmlCell(candidate.nextOfKin), xmlCell(candidate.phone), xmlCell(demand.overseasAgency?.name), xmlCell(candidate.refer?.name ?? application.referralPartner?.name),
-      xmlCell(application.photoStatus ?? 'PENDING'), xmlCell(application.pccStatus ?? 'PENDING'), xmlCell(application.medicalStatus ?? 'PENDING'),
-      xmlCell(application.selectedAt?.toISOString().slice(0, 10)), xmlCell(application.selectionRemarks),
-    ].join('')}</Row>`;
-  }).join('');
-  const xml = `<?xml version="1.0"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Styles><Style ss:ID="title"><Font ss:Bold="1" ss:Size="14"/><Alignment ss:Horizontal="Center"/></Style><Style ss:ID="header"><Font ss:Bold="1"/><Interior ss:Color="#DCE6F1" ss:Pattern="Solid"/></Style></Styles><Worksheet ss:Name="Selection List"><Table><Row><Cell ss:MergeAcross="13" ss:StyleID="title"><Data ss:Type="String">${xmlText(title)}</Data></Cell></Row><Row>${headers.map((value) => `<Cell ss:StyleID="header"><Data ss:Type="String">${xmlText(value)}</Data></Cell>`).join('')}</Row>${dataRows}</Table></Worksheet></Workbook>`;
-  await A(req, 'DEMAND_SELECTION_LIST_EXPORTED', 'job_demand', demand.id, { selectedWorkers: selected.length });
-  const safeName = demand.reference.replace(/[^A-Za-z0-9_-]/g, '_');
-  res.type('application/vnd.ms-excel').attachment(`${selected.length}-PAX-${safeName}.xls`).send(xml);
+  await A(req, 'JOB_PRICE_VERSION_CREATED', 'job_price_version', price.id);
+  res.status(201).json({ data: { id: price.id } });
 }));
 
-catalogueRouter.get('/demands/:id/workers', requirePermission('catalogue.read', 'candidate.read', 'application.read'), h(async (req, res) => {
-  const demand = await prisma.jobDemand.findUnique({ where: { id: req.params.id }, select: { id: true } });
-  if (!demand) throw new HttpError(404, 'Demand not found.');
-  const positions = await prisma.jobPosition.findMany({ where: { demandId: demand.id }, orderBy: { createdAt: 'asc' }, select: {
-    id: true, jobTitle: { select: { title: true } }, vacancies: true,
-    applications: { orderBy: [{ selectedAt: 'desc' }, { openedAt: 'desc' }], select: {
-      id: true, code: true, selectedAt: true, photoStatus: true, pccStatus: true, medicalStatus: true, selectionRemarks: true,
-      candidate: { select: { id: true, candidateCode: true, fullName: true, phone: true, nextOfKin: true, refer: { select: { id: true, name: true } }, passports: { where: { isCurrent: true }, select: { isCurrent: true, expiryDate: true } } } }, referralPartner: { select: { name: true } },
-    } },
-  } });
-  res.json({ data: positions });
-}));
-
-const positionBody = z.object({
-  demandId: uuid, cityId: z.preprocess(blankToNull, uuid.nullish()), jobTitleId: uuid,
-  vacancies: z.coerce.number().int().min(1, 'At least 1').max(100000),
-  salaryAmount: z.preprocess(blankToNull, z.coerce.number().nonnegative().nullish()),
-  salaryCurrency: z.preprocess(blankToNull, z.string().trim().length(3).transform((s) => s.toUpperCase()).nullish()),
-  terms: z.preprocess(blankToNull, z.string().trim().max(2000).nullish()),
-}).superRefine((p, ctx) => {
-  if (p.salaryCurrency && !(p.salaryAmount && p.salaryAmount > 0))
-    ctx.addIssue({ code: 'custom', path: ['salaryAmount'], message: 'Enter the salary amount' });
-});
-
-catalogueRouter.post('/positions', requirePermission('catalogue.manage'), h(async (req, res) => {
-  const b = parse(positionBody, req.body);
-  const demand = await prisma.jobDemand.findUnique({ where: { id: b.demandId }, include: { destinationCountry: true } });
-  if (!demand || !demand.active) throw new HttpError(400, 'Demand not found or inactive.', { demandId: 'Not available.' });
-  if (demand.expiresOn && dateKey(demand.expiresOn) < todayKathmandu()) throw new HttpError(400, 'This demand has expired.', { demandId: 'Expired.' });
-  const city = b.cityId ? await prisma.city.findUnique({ where: { id: b.cityId } }) : null;
-  if (b.cityId && (!city || !city.active || city.countryId !== demand.destinationCountryId))
-    throw new HttpError(400, `Choose a valid city in ${demand.destinationCountry.name}.`, { cityId: `Choose a city in ${demand.destinationCountry.name}.` });
-  const title = await prisma.jobTitle.findUnique({ where: { id: b.jobTitleId } });
-  if (!title || !title.active) throw new HttpError(400, 'Job title not found or inactive.', { jobTitleId: 'Not available.' });
-
-  const row = await prisma.jobPosition.create({ data: {
-    demandId: demand.id, destinationCountryId: demand.destinationCountryId, cityId: city?.id ?? null, jobTitleId: title.id,
-    vacancies: b.vacancies, salaryAmount: b.salaryCurrency ? b.salaryAmount ?? null : null, salaryCurrency: b.salaryCurrency ?? null, terms: b.terms ?? null,
-  } });
-  await A(req, 'POSITION_CREATED', 'job_position', row.id, { demandId: demand.id });
-  res.status(201).json({ data: { id: row.id } });
-}));
-
-const payerValues = Object.values(PayerType) as [string, ...string[]];
-const componentSchema = z.object({
-  componentType: z.string().trim().min(2).max(60),
-  payer: z.enum(payerValues),
-  amount: z.number().min(0).max(10_000_000_000),
-});
-const priceFields = z.object({
-  currency: z.string().trim().length(3).transform((s) => s.toUpperCase()),
-  effectiveFrom: z.string().refine(isRealDate, 'Not a valid date'),
-  effectiveTo: z.preprocess(blankToNull, z.string().refine(isRealDate, 'Not a valid date').nullish()),
-  changeReason: z.string().trim().min(3, 'Give a reason').max(500),
-  complianceReference: z.preprocess(blankToNull, z.string().trim().max(200).nullish()),
-  components: z.array(componentSchema).min(1, 'Add at least one price component').max(30),
-});
-const datesOk = (b: { effectiveFrom: string; effectiveTo?: string | null }, ctx: z.RefinementCtx) => {
-  if (b.effectiveTo && b.effectiveTo < b.effectiveFrom)
-    ctx.addIssue({ code: 'custom', path: ['effectiveTo'], message: 'Must not be before the start date' });
-};
-const priceEntry = priceFields.extend({
-  positionId: uuid,
-  changeReason: z.string().trim().max(500).optional(),
-}).superRefine(datesOk);
-const priceEdit = priceFields.extend({ changeReason: z.string().trim().max(500).optional() }).superRefine(datesOk);
-
-catalogueRouter.post('/price-versions', requirePermission('catalogue.manage'), h(async (req, res) => {
-  const b = parse(priceEntry, req.body);
-  const pos = await prisma.jobPosition.findUnique({ where: { id: b.positionId } });
-  if (!pos) throw new HttpError(404, 'Position not found.', { positionId: 'Not found.' });
-  const open = await prisma.jobPriceVersion.count({ where: { positionId: pos.id, approvalStatus: { in: ['DRAFT', 'PENDING_APPROVAL'] as any } } });
-  if (open) throw new HttpError(409, 'This position already has a draft or pending price version. Finish or reject it first.');
-  const pv = await prisma.$transaction(async (tx) => {
-    const established = await tx.jobPriceVersion.findFirst({ where: { positionId: pos.id, approvalStatus: 'APPROVED' }, select: { id: true } });
-    if (established && (!b.changeReason || b.changeReason.length < 3)) throw new HttpError(400, 'Give a reason for changing an established price.', { changeReason: 'A reason of at least 3 characters is required.' });
-    const v = await tx.jobPriceVersion.create({ data: {
-      positionId: pos.id, currency: b.currency, effectiveFrom: toDateOnly(b.effectiveFrom),
-      effectiveTo: b.effectiveTo ? toDateOnly(b.effectiveTo) : null,
-      approvalStatus: established ? 'DRAFT' : 'APPROVED', approvedById: established ? null : actorId(req),
-      changeReason: b.changeReason || (established ? null : 'Initial price'), complianceReference: b.complianceReference ?? null,
-    } });
-    await tx.priceComponent.createMany({ data: b.components.map((c) => ({ priceVersionId: v.id, componentType: c.componentType, payer: c.payer as any, amount: c.amount })) });
-    return v;
+catalogueRouter.get('/postings/:id/price-versions', h(async (req, res) => {
+  const data = await prisma.jobPriceVersion.findMany({
+    where: { jobPostingId: idOf(req.params.id) },
+    orderBy: { effectiveFrom: 'desc' },
+    include: { components: true },
   });
-  await A(req, 'PRICE_VERSION_CREATED', 'job_price_version', pv.id, { positionId: pos.id });
-  res.status(201).json({ data: { id: pv.id, approvalStatus: pv.approvalStatus } });
-}));
-
-catalogueRouter.put('/price-versions/:id', requirePermission('catalogue.manage'), h(async (req, res) => {
-  const b = parse(priceEdit, req.body);
-  await prisma.$transaction(async (tx) => {
-    const pv = await tx.jobPriceVersion.findUnique({ where: { id: req.params.id } });
-    if (!pv) throw new HttpError(404, 'Price version not found.');
-    if (pv.approvalStatus !== 'DRAFT' && pv.approvalStatus !== 'REJECTED')
-      throw new HttpError(409, 'Only a draft or rejected price version can be edited. Create a new version instead.');
-    const established = await tx.jobPriceVersion.findFirst({ where: { positionId: pv.positionId, approvalStatus: 'APPROVED' }, select: { id: true } });
-    if (established && (!b.changeReason || b.changeReason.length < 3)) throw new HttpError(400, 'Give a reason for changing an established price.', { changeReason: 'A reason of at least 3 characters is required.' });
-    if (established && REQUIRE_COMPLIANCE_REF && !b.complianceReference) throw new HttpError(400, 'Compliance reference is required for a price change.', { complianceReference: 'Required for an established price change.' });
-    await tx.jobPriceVersion.update({ where: { id: pv.id }, data: {
-      currency: b.currency, effectiveFrom: toDateOnly(b.effectiveFrom),
-      effectiveTo: b.effectiveTo ? toDateOnly(b.effectiveTo) : null,
-      changeReason: b.changeReason || (established ? null : 'Initial price'), complianceReference: b.complianceReference ?? null, approvalStatus: 'DRAFT',
-    } });
-    await tx.priceComponent.deleteMany({ where: { priceVersionId: pv.id } });
-    await tx.priceComponent.createMany({ data: b.components.map((c) => ({ priceVersionId: pv.id, componentType: c.componentType, payer: c.payer as any, amount: c.amount })) });
-  });
-  await A(req, 'PRICE_VERSION_EDITED', 'job_price_version', req.params.id, {});
-  res.json({ data: { ok: true } });
-}));
-
-catalogueRouter.post('/price-versions/:id/activate-initial', requirePermission('catalogue.manage'), h(async (req, res) => {
-  const today = new Date(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kathmandu' }).format(new Date()));
-  await prisma.$transaction(async (tx) => {
-    const price = await tx.jobPriceVersion.findUnique({ where: { id: req.params.id }, include: { components: true, position: { include: { demand: true } } } });
-    if (!price) throw new HttpError(404, 'Price version not found.');
-    if (price.approvalStatus !== 'DRAFT' || !price.position.active || !price.position.demand.active || !price.components.length)
-      throw new HttpError(409, 'This initial price is not ready to activate. Review its draft, demand, and position.');
-    if (price.effectiveFrom > today || (price.effectiveTo && price.effectiveTo < today))
-      throw new HttpError(409, 'This price is not effective today. Edit the dates before activating it.');
-    const versions = await tx.jobPriceVersion.count({ where: { positionId: price.positionId } });
-    const pending = await tx.approvalAction.findFirst({ where: { entityType: 'JOB_PRICE_VERSION', entityId: price.id, decision: 'PENDING' } });
-    if (versions !== 1 || pending) throw new HttpError(409, 'Price history needs review before this initial price can be activated.');
-    await tx.jobPriceVersion.update({ where: { id: price.id }, data: { approvalStatus: 'APPROVED', approvedById: actorId(req), changeReason: price.changeReason || 'Initial price' } });
-  });
-  await A(req, 'INITIAL_PRICE_ACTIVATED', 'job_price_version', req.params.id, {});
-  res.json({ data: { ok: true } });
-}));
-
-const SUBMITTABLE = {
-  'price-versions': { delegate: 'jobPriceVersion', entityType: 'JOB_PRICE_VERSION' },
-} as const;
-
-async function assertSubmittable(kind: keyof typeof SUBMITTABLE, id: string, db: Prisma.TransactionClient) {
-  if (kind === 'price-versions') {
-    const v = await db.jobPriceVersion.findUnique({ where: { id }, include: { components: true, position: true } });
-    if (!v) throw new HttpError(404, 'Price version not found.');
-    const problems: string[] = [];
-    if (!v.components.length) problems.push('no price components');
-    if (!v.position.active) problems.push('position is inactive');
-    if (REQUIRE_COMPLIANCE_REF && !v.complianceReference) problems.push('compliance reference is missing');
-    if (problems.length) throw new HttpError(409, `Cannot submit: ${problems.join('; ')}.`);
-  }
-}
-
-catalogueRouter.post('/submit/:kind/:id', requirePermission('catalogue.manage'), h(async (req, res) => {
-  const kind = req.params.kind as keyof typeof SUBMITTABLE;
-  const cfg = SUBMITTABLE[kind];
-  if (!cfg) throw new HttpError(404, 'Unknown type.');
-  const { note } = parse(z.object({ note: z.preprocess(blankToNull, z.string().trim().max(500).nullish()) }), req.body ?? {});
-  const actor = actorId(req);
-  await prisma.$transaction(async (tx) => {
-    const row = await (tx as any)[cfg.delegate].findUnique({ where: { id: req.params.id } });
-    if (!row) throw new HttpError(404, 'Record not found.');
-    if (row.approvalStatus !== 'DRAFT' && row.approvalStatus !== 'REJECTED')
-      throw new HttpError(409, 'Only a draft or rejected record can be submitted.');
-    await assertSubmittable(kind, row.id, tx);
-    const pending = await tx.approvalAction.findFirst({ where: { entityType: cfg.entityType, entityId: row.id, decision: 'PENDING' } });
-    if (pending) throw new HttpError(409, 'Already waiting for approval.');
-    await tx.approvalAction.create({ data: {
-      entityType: cfg.entityType,
-      entityId: row.id,
-      action: 'SUBMIT_FOR_APPROVAL',
-      decision: 'PENDING',
-      requestedById: actor,
-      reason: note ?? 'Submitted for approval',
-    } });
-    await (tx as any)[cfg.delegate].update({ where: { id: row.id }, data: { approvalStatus: 'PENDING_APPROVAL' } });
-  });
-  await A(req, 'CATALOGUE_SUBMITTED', cfg.entityType.toLowerCase(), req.params.id, {});
-  res.json({ data: { ok: true } });
-}));
-
-catalogueRouter.post('/decide/:kind/:id', requirePermission('catalogue.approve'), h(async (req, res) => {
-  const cfg = SUBMITTABLE[req.params.kind as keyof typeof SUBMITTABLE];
-  if (!cfg) throw new HttpError(404, 'Unknown type.');
-  const b = parse(z.object({ decision: z.enum(['APPROVED', 'REJECTED']), reason: z.string().trim().min(3, 'Give a reason').max(500) }), req.body);
-  const action = await prisma.approvalAction.findFirst({
-    where: { entityType: cfg.entityType, entityId: req.params.id, decision: 'PENDING' }, orderBy: { requestedAt: 'desc' },
-  });
-  if (!action) throw new HttpError(404, 'Nothing is waiting for approval for this record.');
-  await decideApproval(req, action.id, b.decision, b.reason);
-  res.json({ data: { ok: true } });
-}));
-
-const VERIFIABLE = { employers: 'employer', 'referral-partners': 'referralPartner' } as const;
-catalogueRouter.post('/:kind/:id/verification', requirePermission('catalogue.manage'), h(async (req, res) => {
-  const delegate = VERIFIABLE[req.params.kind as keyof typeof VERIFIABLE];
-  if (!delegate) throw new HttpError(404, 'Unknown type.');
-  const b = parse(z.object({ status: z.enum(['UNVERIFIED', 'VERIFIED', 'REJECTED']) }), req.body);
-  await (prisma as any)[delegate].update({ where: { id: req.params.id }, data: { verificationStatus: b.status } });
-  await A(req, 'VERIFICATION_SET', delegate, req.params.id, { status: b.status });
-  res.json({ data: { ok: true } });
+  res.json({ data: serialize(data) });
 }));

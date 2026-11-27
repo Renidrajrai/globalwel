@@ -1,18 +1,13 @@
-import { Router, type Request } from 'express';
+import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { prisma } from '../db';
 import { audit } from '../lib/audit';
 import { dummyVerify, verifyPassword } from '../lib/password';
 import { requireAuth } from '../auth/middleware';
-import {
-  SESSION_COOKIE, cookieOptions, createSession, resolveSession, revokeSession, type Auth,
-} from '../auth/session';
+import { SESSION_COOKIE, cookieOptions, createSession, resolveSession, revokeSession } from '../auth/session';
 
 export const authRouter = Router();
-
-const MAX_FAILS = 5;
-const LOCK_MINUTES = 15;
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60_000,
@@ -27,11 +22,10 @@ const loginBody = z.object({
   password: z.string().min(1).max(256),
 });
 
-const mePayload = (a: Auth) => ({
-  user: { id: a.user.id, email: a.user.email, fullName: a.user.fullName },
-  roles: a.roles,
-  permissions: [...a.permissions].sort(),
-  csrfToken: a.session.csrfToken,
+const mePayload = (auth: NonNullable<Awaited<ReturnType<typeof resolveSession>>>) => ({
+  user: { id: auth.user.id, email: auth.user.email, fullName: auth.user.fullName },
+  role: auth.user.role,
+  csrfToken: auth.session.csrfToken,
 });
 
 authRouter.post('/login', loginLimiter, async (req, res, next) => {
@@ -41,38 +35,14 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
     const { email, password } = parsed.data;
 
     const user = await prisma.user.findUnique({ where: { email } });
-
-    if (user?.lockedUntil && user.lockedUntil > new Date()) {
-      await audit(req, 'LOGIN_BLOCKED_LOCKED', { actorUserId: user.id });
-      return res.status(429).json({
-        error: `This account is locked after too many failed attempts. Try again in ${LOCK_MINUTES} minutes.`,
-      });
-    }
-
-    let ok = false;
-    if (user && user.status === 'ACTIVE') ok = await verifyPassword(user.passwordHash, password);
-    else await dummyVerify(password);
-
+    const ok = user?.status === 'ACTIVE' ? await verifyPassword(user.passwordHash, password) : (await dummyVerify(password), false);
     if (!user || !ok) {
-      if (user) {
-        const fails = user.failedLogins + 1;
-        await prisma.user.update({
-          where: { id: user.id },
-          data:
-            fails >= MAX_FAILS
-              ? { failedLogins: 0, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) }
-              : { failedLogins: fails },
-        });
-      }
       await audit(req, 'LOGIN_FAILED', { actorUserId: user?.id ?? null });
       return res.status(401).json({ error: 'Email or password is incorrect.' });
     }
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() },
-    });
-    const token = await createSession(user.id, req.ip, req.get('user-agent'));
+    await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+    const token = await createSession(user.id);
     const auth = await resolveSession(token);
     if (!auth) return res.status(500).json({ error: 'Could not start your session. Try again.' });
 
@@ -84,8 +54,9 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
   }
 });
 
-authRouter.get('/me', requireAuth, (req: Request, res) => {
-  res.json(mePayload(req.auth!));
+authRouter.get('/me', requireAuth, (req, res) => {
+  const auth = req.auth!;
+  res.json(mePayload(auth));
 });
 
 authRouter.post('/logout', requireAuth, async (req, res, next) => {

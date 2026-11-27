@@ -8,9 +8,12 @@ import { env } from './config/env';
 import { checkOrigin, loadSession, requireCsrf, requireAuth } from './auth/middleware';
 import { authRouter } from './routes/auth';
 import { adminRouter } from './routes/admin';
-import { resourcesRouter, financeRouter, analyticsRouter } from './routes/resources';
+import { resourcesRouter } from './routes/resources';
+import { financeRouter, analyticsRouter } from './routes/finance';
 import { intakeRouter } from './routes/intake';
 import { catalogueRouter } from './routes/catalogue';
+import { filesRouter } from './routes/files';
+
 
 export const app = express();
 
@@ -21,7 +24,9 @@ app.use((_req, res, next) => {
   next();
 });
 app.use(helmet());
+app.use('/api/files', express.raw({ type: () => true, limit: '25mb' }));
 app.use(express.json({ limit: '100kb' }));
+
 app.use(cookieParser());
 app.use(checkOrigin);
 app.use(loadSession);
@@ -39,6 +44,7 @@ app.use('/api/resource/candidates', rateLimit({
 app.use('/api/resource', resourcesRouter);
 app.use('/api/finance', financeRouter);
 app.use('/api/analytics', analyticsRouter);
+app.use('/api/files', filesRouter);
 
 app.use((_req, res) => res.status(404).json({ error: 'Not found.' }));
 
