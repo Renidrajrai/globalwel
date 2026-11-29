@@ -1,19 +1,23 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { api, setCsrf } from '../lib/api';
+import { api, setCsrf, type Role } from '../lib/api';
+
+export type { Role } from '../lib/api';
 
 export type Me = {
-  user: { id: string; email: string; fullName: string };
-  roles: string[];
-  permissions: string[];
+  user: { id: number; email: string; fullName: string };
+  role: Role;
   csrfToken: string;
 };
 
 type AuthValue = {
   status: 'loading' | 'anon' | 'authed';
   me: Me | null;
+  role: Role | null;
+  isCeo: boolean;
+  isStaff: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
-  can: (...anyOf: string[]) => boolean;
+  can: (...roles: string[]) => boolean;
 };
 
 const Ctx = createContext<AuthValue | null>(null);
@@ -35,6 +39,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value: AuthValue = {
     ...state,
+    role: state.me?.role ?? null,
+    isCeo: state.me?.role === 'CEO',
+    isStaff: state.me?.role === 'STAFF',
     login: async (email, password) => apply(await api<Me>('/auth/login', { method: 'POST', body: { email, password } })),
     logout: async () => {
       try {
@@ -43,7 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         apply(null);
       }
     },
-    can: (...anyOf) => !!state.me && anyOf.some((c) => state.me!.permissions.includes(c)),
+    can: (...roles) => !!state.me && roles.includes(state.me.role),
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

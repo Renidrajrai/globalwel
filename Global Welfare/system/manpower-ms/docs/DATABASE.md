@@ -19,7 +19,7 @@ Required environment variables:
 
 - `CEO_EMAIL`
 - `CEO_NAME`
-- `CEO_PASSWORD` (at least 12 characters)
+- `CEO_PASSWORD` (at least 8 characters; rotate to 12+ when possible)
 
 The CEO password is never hardcoded. Passwords are Argon2id hashes.
 
@@ -34,10 +34,14 @@ npx prisma generate
 npx prisma migrate status
 npm run db:test
 npm run seed
+npm run ceo:bootstrap
+npm run ceo:verify
 npm run db:verify
 ```
 
 `npm run db:test` runs `db/tests.sql` inside a transaction and rolls back, so it leaves no records behind.
+
+`npm run ceo:bootstrap` updates the single existing CEO in place, or creates one only when none exists. Normal seed never resets an existing CEO password.
 
 ## Database-enforced rules
 

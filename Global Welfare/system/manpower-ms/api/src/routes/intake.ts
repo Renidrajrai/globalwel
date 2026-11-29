@@ -184,6 +184,15 @@ intakeRouter.post('/applications', h(async (req, res) => {
   const body = parse(applicationBody, req.body);
   const candidate = await prisma.candidate.findUnique({ where: { id: body.candidateId }, select: { id: true } });
   if (!candidate) throw new HttpError(404, 'Candidate not found.');
+  const postingIds = [...new Set(body.preferences.map((item) => item.jobPostingId))];
+  const availableIds = new Set((await prisma.jobPosting.findMany({
+    where: { id: { in: postingIds }, ...availablePostingWhere() },
+    select: { id: true },
+  })).map((posting) => posting.id));
+  const unavailableIds = postingIds.filter((postingId) => !availableIds.has(postingId));
+  if (unavailableIds.length) throw new HttpError(400, 'One or more selected job postings are not available.', {
+    preferences: `Unavailable job posting IDs: ${unavailableIds.join(', ')}.`,
+  });
   if (body.sourceType === 'REFERRED' && !body.referralPartnerId) throw new HttpError(400, 'Select a referral partner for a referred application.');
   if (body.usedPassportId) {
     const passport = await prisma.candidatePassport.findFirst({ where: { id: body.usedPassportId, candidateId: body.candidateId }, select: { id: true } });

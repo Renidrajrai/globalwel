@@ -84,24 +84,41 @@ async function ensureReferralPartner(tx: Tx, name: string) {
   return tx.referralPartner.create({ data: { name, status: 'ACTIVE' } });
 }
 
-async function main() {
+async function ensureCeo(tx: Tx) {
+  const existing = await tx.user.findFirst({ where: { role: Role.CEO }, select: { id: true } });
+  if (existing) return existing;
+
   const email = process.env.CEO_EMAIL?.trim().toLowerCase();
   const name = process.env.CEO_NAME?.trim();
   const password = process.env.CEO_PASSWORD;
   if (!email || !name || !password) {
-    throw new Error('Set CEO_EMAIL, CEO_NAME and CEO_PASSWORD before seeding.');
+    throw new Error('Set CEO_EMAIL, CEO_NAME and CEO_PASSWORD before seeding a new database.');
   }
-  if (password.length < 12) {
-    throw new Error('CEO_PASSWORD must be at least 12 characters.');
+  if (!/^\S+@\S+\.\S+$/.test(email)) {
+    throw new Error('CEO_EMAIL must be a valid email address.');
   }
-  const passwordHash = await hashPassword(password);
+  if (name.length < 2) {
+    throw new Error('CEO_NAME must be at least 2 characters.');
+  }
+  if (password.length < 8) {
+    throw new Error('CEO_PASSWORD must be at least 8 characters.');
+  }
 
+  return tx.user.create({
+    data: {
+      email,
+      fullName: name,
+      passwordHash: await hashPassword(password),
+      role: Role.CEO,
+      status: 'ACTIVE',
+    },
+    select: { id: true },
+  });
+}
+
+async function main() {
   await prisma.$transaction(async (tx) => {
-    const ceo = await tx.user.upsert({
-      where: { email },
-      update: { fullName: name, passwordHash, role: Role.CEO, status: 'ACTIVE' },
-      create: { email, fullName: name, passwordHash, role: Role.CEO, status: 'ACTIVE' },
-    });
+    const ceo = await ensureCeo(tx);
 
     const office = await ensureCategory(tx, 'Office and utilities', null, ExpenseCategoryScope.COMPANY);
     await ensureCategory(tx, 'Rent', office.id, ExpenseCategoryScope.COMPANY);

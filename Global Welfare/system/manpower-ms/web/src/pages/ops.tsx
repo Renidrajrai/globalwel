@@ -1,14 +1,35 @@
-import { useState, type FormEvent, type JSX, type ReactNode } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useState, type FormEvent, type JSX, type ReactNode } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
-import { DetailPage, ListPage } from '../components/engines';
+import { ListPage } from '../components/engines';
 import { Button } from '../components/Button';
-import { EmptyState, ErrorState, FormDialog, Money, PageHeader, SkeletonRows, StatusBadge } from '../components/ui';
-import { postJson, useJson, useOne } from '../lib/useApi';
-import { ApiError } from '../lib/api';
+import { EmptyState, ErrorState, Money, PageHeader, SkeletonRows, StatusBadge } from '../components/ui';
+import { ApiError, api, downloadFile, uploadFile } from '../lib/api';
+import { useOne, useResource } from '../lib/useApi';
 
-const LIFECYCLE = ['ACTIVE', 'ON_HOLD', 'STOPPED_PENDING_SETTLEMENT', 'CLOSED_SUCCESSFULLY', 'CLOSED_UNSUCCESSFULLY'];
-const MANUAL_LIFECYCLE = ['ACTIVE', 'ON_HOLD', 'STOPPED_PENDING_SETTLEMENT'];
+const controlClass = 'body-3 w-full rounded-lg border border-line bg-bg px-3 py-2 placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg';
+const ROLES = ['CEO', 'STAFF'];
+const USER_STATUSES = ['ACTIVE', 'INACTIVE'];
+const CANDIDATE_STATUSES = ['ACTIVE', 'INACTIVE'];
+const APPLICATION_STATUSES = ['ACTIVE', 'ON_HOLD', 'STOPPED_PENDING_SETTLEMENT', 'CLOSED_SUCCESSFULLY', 'CLOSED_UNSUCCESSFULLY'];
+const SOURCE_TYPES = ['DIRECT', 'REFERRED'];
+const VERIFICATION_STATUSES = ['PENDING', 'VERIFIED', 'REJECTED'];
+
+function errorText(err: unknown): string {
+  return err instanceof ApiError ? err.message : 'Something went wrong. Try again.';
+}
+
+function candidateName(row: any): string {
+  return `${row?.firstName ?? ''} ${row?.lastName ?? ''}`.trim() || row?.candidateCode || 'Candidate';
+}
+
+function dateOnly(value: any): string {
+  return value ? String(value).slice(0, 10) : '—';
+}
+
+function dateTime(value: any): string {
+  return value ? String(value).replace('T', ' ').slice(0, 16) : '—';
+}
 
 function AccessDenied(): JSX.Element {
   return <EmptyState title="You do not have access to this page." hint="Ask an administrator if you need access." />;
@@ -38,26 +59,259 @@ function TabPanel({ label, children }: { label: string; children: ReactNode }): 
   return <div role="tabpanel" aria-label={label} className="mt-4">{children}</div>;
 }
 
+function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }): JSX.Element {
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div role="dialog" aria-modal="true" aria-label={title} className="rise w-full max-w-lg rounded-2xl border border-line bg-bg p-6">
+        <div className="flex items-start justify-between gap-4">
+          <h2 className="heading-6">{title}</h2>
+          <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1 text-muted transition-colors duration-300 ease-weighted hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg">×</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function DataTable({ headers, minWidth, children }: { headers: string[]; minWidth?: string; children: ReactNode }): JSX.Element {
+  return (
+    <div className="w-full overflow-x-auto rounded-2xl border border-line">
+      <table className={`table w-full ${minWidth ?? 'min-w-[36rem]'} border-collapse text-left`}>
+        <thead className="bg-surface">
+          <tr>{headers.map((header) => <th key={header} scope="col" className="caption-4 p-3">{header}</th>)}</tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function useApiData<T>(path: string) {
+  const [data, setData] = useState<T | null>(null);
+  const [loading, setLoading] = useState(Boolean(path));
+  const [error, setError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  const reload = useCallback(() => setTick((value) => value + 1), []);
+
+  useEffect(() => {
+    if (!path) {
+      setData(null);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    let ignore = false;
+    setLoading(true);
+    setError(null);
+    api<{ data: T }>(path)
+      .then((result) => {
+        if (!ignore) setData(result.data);
+      })
+      .catch((err) => {
+        if (ignore) return;
+        setData(null);
+        setError(errorText(err));
+      })
+      .finally(() => {
+        if (!ignore) setLoading(false);
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [path, tick]);
+
+  return { data, loading, error, reload };
+}
+
+type FormFieldDef = {
+  name: string;
+  label: string;
+  type?: 'text' | 'number' | 'date' | 'select' | 'textarea' | 'hidden' | 'boolean' | 'password';
+  required?: boolean;
+  placeholder?: string;
+  help?: string;
+  options?: { value: string; label: string }[];
+  optionsResource?: { resource: string; label: (row: any) => string; value?: (row: any) => string; params?: Record<string, string | number | boolean | undefined> };
+};
+
+type FormDef = {
+  title: string;
+  path: string;
+  method?: 'POST' | 'PATCH' | 'PUT';
+  submitLabel?: string;
+  fields: FormFieldDef[];
+  reason?: boolean;
+  transform?: (body: Record<string, unknown>) => Record<string, unknown>;
+};
+
+function FormField({ field, value, onChange }: { field: FormFieldDef; value: string | boolean; onChange: (value: string | boolean) => void }): JSX.Element {
+  const { data: optionsRows } = useResource<any>(field.optionsResource?.resource ?? '', field.optionsResource?.params, 1, 200);
+
+  if (field.type === 'hidden') return <input type="hidden" value={String(value)} readOnly />;
+
+  if (field.type === 'boolean') {
+    return (
+      <label className="body-5 flex items-center gap-2">
+        <input type="checkbox" checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} className="h-4 w-4 rounded border-line focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg" />
+        {field.label}
+      </label>
+    );
+  }
+
+  if (field.type === 'textarea') {
+    return (
+      <div className="flex flex-col gap-2">
+        <label className="title-4" htmlFor={'af-' + field.name}>{field.label}</label>
+        <textarea id={'af-' + field.name} rows={3} required={field.required} placeholder={field.placeholder} value={String(value)} onChange={(e) => onChange(e.target.value)} className={controlClass} />
+      </div>
+    );
+  }
+
+  if (field.type === 'select') {
+    const options = field.options ?? optionsRows.map((row) => ({ value: field.optionsResource?.value?.(row) ?? String(row.id), label: field.optionsResource?.label?.(row) ?? String(row.id) }));
+    return (
+      <div className="flex flex-col gap-2">
+        <label className="title-4" htmlFor={'af-' + field.name}>{field.label}</label>
+        <select id={'af-' + field.name} required={field.required} value={String(value)} onChange={(e) => onChange(e.target.value)} className={controlClass}>
+          <option value="">Select…</option>
+          {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+      </div>
+    );
+  }
+
+  return (
+    <label className="title-4 flex flex-col gap-1" htmlFor={'af-' + field.name}>
+      {field.label}
+      <input
+        id={'af-' + field.name}
+        type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : field.type === 'password' ? 'password' : 'text'}
+        required={field.required}
+        placeholder={field.placeholder}
+        value={String(value)}
+        onChange={(e) => onChange(e.target.value)}
+        className={controlClass}
+      />
+    </label>
+  );
+}
+
+function ApiFormDialog({ open, form, initial, onClose, onSaved }: { open: boolean; form: FormDef | null; initial?: Record<string, any> | null; onClose: () => void; onSaved?: () => void }): JSX.Element | null {
+  const [values, setValues] = useState<Record<string, string | boolean>>({});
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const formKey = form ? [form.path, form.method ?? 'POST', form.title, form.fields.map((field) => field.name).join(',')].join('|') : '';
+  const seedKey = JSON.stringify(initial ?? null);
+
+  useEffect(() => {
+    const next: Record<string, string | boolean> = {};
+    for (const field of form?.fields ?? []) {
+      const raw = initial?.[field.name];
+      next[field.name] = field.type === 'boolean' ? Boolean(raw) : raw === undefined || raw === null ? '' : String(raw);
+    }
+    setValues(next);
+    setReason('');
+    setError('');
+  }, [formKey, seedKey]);
+
+  if (!open || !form) return null;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!form) return;
+    setBusy(true);
+    setError('');
+    const body: Record<string, unknown> = {};
+    for (const field of form.fields) {
+      const value = values[field.name];
+      if (field.type === 'boolean') {
+        body[field.name] = Boolean(value);
+        continue;
+      }
+      if (value === '' || value === undefined) {
+        if (field.required) {
+          setError(`${field.label} is required.`);
+          setBusy(false);
+          return;
+        }
+        continue;
+      }
+      body[field.name] = field.type === 'number' ? Number(value) : value;
+    }
+    if (form.reason) {
+      if (!reason.trim()) {
+        setError('Reason is required.');
+        setBusy(false);
+        return;
+      }
+      body.reason = reason.trim();
+    }
+    try {
+      await api(form.path, { method: form.method ?? 'POST', body: form.transform ? form.transform(body) : body });
+      onClose();
+      onSaved?.();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog title={form.title} onClose={onClose}>
+      <form onSubmit={(e) => void submit(e)} className="mt-4 flex flex-col gap-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          {form.fields.map((field) => (
+            <div key={field.name} className="flex flex-col gap-1">
+              <FormField field={field} value={values[field.name] ?? ''} onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))} />
+              {field.help && <p className="caption-5 text-muted">{field.help}</p>}
+            </div>
+          ))}
+        </div>
+        {form.reason && (
+          <div className="flex flex-col gap-2">
+            <label className="title-4" htmlFor="af-reason">Reason</label>
+            <textarea id="af-reason" rows={3} required minLength={3} value={reason} onChange={(e) => setReason(e.target.value)} className={controlClass} />
+          </div>
+        )}
+        {error && <p role="alert" className="body-6 text-danger">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={busy}>{busy ? 'Saving' : form.submitLabel ?? 'Save'}</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 export function CandidatesPage(): JSX.Element {
   const { can } = useAuth();
-  if (!can('candidate.read', 'candidate.create')) return <AccessDenied />;
+  if (!can('CEO', 'STAFF')) return <AccessDenied />;
   return (
-    <ListPage
+    <ListPage<any>
       cfg={{
         title: 'Applicants',
-        hint: 'Search and manage reusable applicant profiles, Refer sources and recruitment history.',
+        hint: 'Search and manage reusable applicant profiles by code, name, phone and status.',
         resource: 'candidates',
+        responsive: true,
+        wideSearch: true,
+        preserveQuery: true,
+        searchPlaceholder: 'Search code, name or phone',
+        filters: [{ key: 'status', label: 'Status', type: 'select', options: CANDIDATE_STATUSES.map((value) => ({ value, label: value })) }],
         columns: [
-          { header: 'Applicant', cell: (r: any) => <div><span className="title-4">{r.fullName}</span><span className="caption-5 mt-1 block text-muted">{r.candidateCode}</span></div> },
-          { header: 'Phone', cell: (r: any) => r.phone || '—' },
-          { header: 'Passport', cell: (r: any) => { const passport = r.passports?.find((p: any) => p.isCurrent); if (!passport) return <StatusBadge value="MISSING" />; const days = Math.ceil((new Date(passport.expiryDate).getTime() - Date.now()) / 86400000); return <span className={days < 0 ? 'text-danger' : days < 180 ? 'font-medium text-danger' : 'text-muted'}>{days < 0 ? 'Expired' : days < 180 ? `Expires ${String(passport.expiryDate).slice(0,10)}` : `Valid to ${String(passport.expiryDate).slice(0,10)}`}</span>; } },
-          { header: 'Referral source', cell: (r: any) => r.refer?.name || 'Direct' },
-          { header: 'Applications', cell: (r: any) => r.applications?.length ?? 0 },
-          { header: 'Latest update', cell: (r: any) => String(r.updatedAt ?? r.createdAt ?? '').slice(0, 10) },
+          { header: 'Applicant', cell: (row: any) => <div><span className="title-4">{candidateName(row)}</span><span className="caption-5 mt-1 block text-muted">{row.candidateCode}</span></div> },
+          { header: 'Phone', cell: (row: any) => row.phone || '—' },
+          { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
         ],
-        rowTo: (r: any) => `/candidates/${r.id}`,
-        primary: can('candidate.create') && can('application.create') ? { label: 'New intake', to: '/intake' } : undefined,
-        empty: { title: 'No candidates yet.' },
+        rowTo: (row: any) => `/candidates/${row.id}`,
+        primary: { label: 'New intake', to: '/intake' },
+        empty: { title: 'No applicants yet.' },
       }}
     />
   );
@@ -66,575 +320,1531 @@ export function CandidatesPage(): JSX.Element {
 export function CandidateDetailPage(): JSX.Element {
   const { can } = useAuth();
   const { id } = useParams();
-  if (!can('candidate.read', 'candidate.create')) return <AccessDenied />;
+  const { data, loading, error, reload } = useOne<any>('candidates', id);
+  const [tab, setTab] = useState('applications');
+  const [editOpen, setEditOpen] = useState(false);
+
+  if (!can('CEO', 'STAFF')) return <AccessDenied />;
+  if (loading) return <SkeletonRows />;
+  if (error || !data) return <ErrorState message={error || 'Candidate not found.'} retry={reload} />;
+
+  const tabs = [{ key: 'applications', label: 'Applications' }, { key: 'passports', label: 'Passports' }];
+  const active = tabs.find((item) => item.key === tab) ?? tabs[0];
+
   return (
-    <DetailPage
-      cfg={{
-        resource: 'candidates',
-        title: (r: any) => r.fullName,
-        fields: [
-          { label: 'Code', value: (r: any) => r.candidateCode },
-          { label: 'Phone', value: (r: any) => r.phone || 'None' },
-          { label: 'Email', value: (r: any) => r.email || 'None' },
-          { label: 'Address', value: (r: any) => r.address || 'None' },
-          { label: 'Refer', value: (r: any) => r.refer?.name || 'Direct' },
-          { label: 'Date of birth', value: (r: any) => r.dateOfBirth ? String(r.dateOfBirth).slice(0, 10) : 'None' },
-        ],
-        primary: {
-          label: 'Edit applicant', perm: ['candidate.update'],
-          form: { title: 'Edit applicant', path: `/resource/candidates/${id}`, method: 'PATCH', fields: [
-            { name: 'fullName', label: 'Full name', required: true }, { name: 'phone', label: 'Phone' }, { name: 'email', label: 'Email' },
+    <div className="min-w-0">
+      <PageHeader title={candidateName(data)} hint={data.candidateCode} actions={<Button onClick={() => setEditOpen(true)}>Edit applicant</Button>} />
+      <dl className="mt-2 grid gap-4 sm:grid-cols-2">
+        {[
+          ['Code', data.candidateCode],
+          ['First name', data.firstName],
+          ['Last name', data.lastName],
+          ['Date of birth', dateOnly(data.dateOfBirth)],
+          ['Phone', data.phone || '—'],
+          ['Email', data.email || '—'],
+          ['Address', data.address || '—'],
+          ['Status', <StatusBadge value={data.status} />],
+        ].map(([label, value]) => (
+          <div key={String(label)} className="border-b border-line pb-3">
+            <dt className="caption-5 text-muted">{label}</dt>
+            <dd className="body-5 mt-1">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <section className="mt-8" aria-label={active.label}>
+        <Tabs tabs={tabs} value={active.key} onChange={setTab} />
+        <TabPanel label={active.label}>
+          {active.key === 'applications' ? (
+            <ListPage<any>
+              cfg={{
+                title: 'Applications',
+                resource: 'applications',
+                fixed: { candidateId: id ?? '' },
+                embedded: true,
+                columns: [
+                  { header: 'Application', cell: (row: any) => <span className="title-4">{row.applicationCode}</span> },
+                  { header: 'Source', cell: (row: any) => row.sourceType },
+                  { header: 'Posting', cell: (row: any) => row.selectedJobPosting?.jobTitle?.name || 'Not selected' },
+                  { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
+                  { header: 'Agreed', cell: (row: any) => <Money amount={row.agreedTotalSnapshot} currency={row.currency} /> },
+                ],
+                rowTo: (row: any) => `/applications/${row.id}`,
+                empty: { title: 'No applications for this candidate.' },
+              }}
+            />
+          ) : (
+            <CandidatePassports id={id ?? ''} />
+          )}
+        </TabPanel>
+      </section>
+      <ApiFormDialog
+        open={editOpen}
+        form={{
+          title: 'Edit applicant',
+          path: `/resource/candidates/${id}`,
+          method: 'PATCH',
+          fields: [
+            { name: 'firstName', label: 'First name', required: true },
+            { name: 'lastName', label: 'Last name', required: true },
+            { name: 'dateOfBirth', label: 'Date of birth', type: 'date' },
+            { name: 'phone', label: 'Phone', required: true },
+            { name: 'email', label: 'Email' },
             { name: 'address', label: 'Address', type: 'textarea' },
-            { name: 'referId', label: 'Refer source', optionsResource: { resource: 'referral-partners', label: (row: any) => row.name } },
-          ] },
-        },
-        tabs: [
-          {
-            key: 'applications',
-            label: 'Applications',
-            render: () => (
-              <ListPage
-                cfg={{
-                  title: 'Applications',
-                  resource: 'applications',
-                  fixed: { candidateId: id ?? '' },
-                  embedded: true,
-                  columns: [
-                    { header: 'Code', cell: (r: any) => r.code },
-                    { header: 'Position / demand', cell: (r: any) => r.position ? `${r.position.jobTitle?.title || 'Position'} · ${r.position.demand?.reference || 'No demand ID'}` : 'None' },
-                    { header: 'Lifecycle', cell: (r: any) => <StatusBadge value={r.lifecycleStatus} /> },
-                    { header: 'Agreed amount', cell: (r: any) => <Money amount={r.agreedAmountSnapshot} currency={r.currency} /> },
-                  ],
-                  rowTo: (r: any) => `/applications/${r.id}`,
-                  empty: { title: 'No applications for this candidate.' },
-                }}
-              />
-            ),
-          },
-          { key: 'passports', label: 'Passports', render: () => <CandidatePassports id={id ?? ''} /> },
-        ],
-      }}
-    />
+            { name: 'status', label: 'Status', type: 'select', options: CANDIDATE_STATUSES.map((value) => ({ value, label: value })) },
+          ],
+        }}
+        initial={data}
+        onClose={() => setEditOpen(false)}
+        onSaved={reload}
+      />
+    </div>
+  );
+}
+
+function CandidatePassports({ id }: { id: string }): JSX.Element {
+  const { isCeo } = useAuth();
+  const { data, loading, error, reload } = useApiData<any[]>(`/intake/candidates/${id}/passports`);
+  const [adding, setAdding] = useState(false);
+
+  if (loading) return <SkeletonRows rows={3} />;
+  if (error) return <ErrorState message={error} retry={reload} />;
+  const rows = data ?? [];
+
+  return (
+    <div>
+      {!rows.length && <EmptyState title="No passports on file." hint="Add a passport to release no-passport holds." />}
+      {rows.length > 0 && (
+        <DataTable headers={['Status', ...(isCeo ? ['Passport number'] : []), 'Current', 'Issue', 'Expiry']}>
+          {rows.map((row: any) => (
+            <tr key={row.id} className="border-t border-line">
+              <td className="body-6 p-3"><StatusBadge value={row.status} /></td>
+              {isCeo && <td className="body-6 p-3">{row.passportNumber}</td>}
+              <td className="body-6 p-3">{row.isCurrent ? 'Yes' : 'No'}</td>
+              <td className="body-6 p-3">{dateOnly(row.issueDate)}</td>
+              <td className="body-6 p-3">{dateOnly(row.expiryDate)}</td>
+            </tr>
+          ))}
+        </DataTable>
+      )}
+      <div className="mt-3"><Button size="sm" onClick={() => setAdding(true)}>Add passport</Button></div>
+      {adding && <PassportUploadDialog candidateId={id} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); reload(); }} />}
+    </div>
+  );
+}
+
+function PassportUploadDialog({ candidateId, onClose, onSaved }: { candidateId: string; onClose: () => void; onSaved: () => void }): JSX.Element {
+  const { data: countries } = useResource<any>('countries', {}, 1, 200);
+  const [passportNumber, setPassportNumber] = useState('');
+  const [issuingCountryId, setIssuingCountryId] = useState('');
+  const [issueDate, setIssueDate] = useState('');
+  const [expiryDate, setExpiryDate] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!file) {
+      setError('Choose a passport scan.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const uploaded = await uploadFile(file);
+      await api(`/intake/candidates/${candidateId}/passports`, {
+        method: 'POST',
+        body: { passportNumber: passportNumber.trim().toUpperCase(), issuingCountryId: Number(issuingCountryId), issueDate, expiryDate, storedFileId: uploaded.id },
+      });
+      onSaved();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog title="Add passport" onClose={onClose}>
+      <form onSubmit={(e) => void submit(e)} className="mt-4 flex flex-col gap-4">
+        <label className="title-4 flex flex-col gap-1">Passport number<input required minLength={6} value={passportNumber} onChange={(e) => setPassportNumber(e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Issuing country<select required value={issuingCountryId} onChange={(e) => setIssuingCountryId(e.target.value)} className={controlClass}><option value="">Select…</option>{(countries ?? []).map((country: any) => <option key={country.id} value={country.id}>{country.name}</option>)}</select></label>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="title-4 flex flex-col gap-1">Issue date<input required type="date" value={issueDate} onChange={(e) => setIssueDate(e.target.value)} className={controlClass} /></label>
+          <label className="title-4 flex flex-col gap-1">Expiry date<input required type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className={controlClass} /></label>
+        </div>
+        <label className="title-4 flex flex-col gap-1">Passport scan<input required type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className={controlClass} /></label>
+        {error && <p role="alert" className="body-6 text-danger">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Add passport'}</Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
 export function ApplicationsPage(): JSX.Element {
   const { can } = useAuth();
-  if (!can('application.read')) return <AccessDenied />;
+  const navigate = useNavigate();
+  const [page, setPage] = useState(1);
+  const [q, setQ] = useState('');
+  const [status, setStatus] = useState('');
+  const [sourceType, setSourceType] = useState('');
+  const pageSize = 20;
+  const { data, loading, error, reload } = useResource<any>('applications', { q: q.trim() || undefined, status: status || undefined }, 1, 200);
+
+  if (!can('CEO', 'STAFF')) return <AccessDenied />;
+
+  const rows = (data ?? []).filter((row: any) => !sourceType || row.sourceType === sourceType);
+  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
+  const visible = rows.slice((page - 1) * pageSize, page * pageSize);
+
   return (
-    <div>
-      <PassportApplicationSearch />
-      <ListPage cfg={{ title: 'Applications', hint: 'Find a candidate, review the active placement and follow recruitment progress.', resource: 'applications', responsive: true, wideSearch: true, preserveQuery: true, searchPlaceholder: 'Search candidate name or application code', filters: [{ key: 'lifecycleStatus', label: 'Status', type: 'select', options: LIFECYCLE.map((status) => ({ value: status, label: status.replaceAll('_', ' ') })) }], columns: [
-        { header: 'Application', cell: (r: any) => <div><span className="title-4">{r.code}</span><span className="caption-5 mt-1 block text-muted">{r.candidate?.fullName}</span></div> },
-        { header: 'Selected position', cell: (r: any) => r.position ? `${r.position.jobTitle?.title || 'Position'} · ${r.position.demand?.destinationCountry?.name || '—'}` : <span className="text-muted">Not selected</span> },
-        { header: 'Employer / demand', cell: (r: any) => r.position ? `${r.position.demand?.employer?.legalName || '—'} · ${r.position.demand?.reference || '—'}` : '—' },
-        { header: 'Preferences', cell: (r: any) => (r.positionPreferences ?? []).length || '—' },
-        { header: 'Status', cell: (r: any) => <StatusBadge value={r.lifecycleStatus} /> },
-        { header: 'Updated', cell: (r: any) => r.updatedAt ? String(r.updatedAt).slice(0, 10) : String(r.openedAt ?? '').slice(0, 10) },
-      ], rowTo: (r: any) => `/applications/${r.id}`, primary: can('candidate.create') && can('application.create') ? { label: 'New intake', to: '/intake' } : undefined, empty: { title: 'No applications yet.' } }} />
+    <div className="min-w-0">
+      <PageHeader
+        title="Applications"
+        hint="Find applications by code, status or source and follow recruitment progress."
+        actions={<Button onClick={() => navigate('/intake')}>New intake</Button>}
+      />
+      <div className="mt-6 flex flex-wrap items-end gap-3">
+        <label className="title-4 flex w-full flex-col gap-1 sm:min-w-[24rem] sm:flex-1">
+          Search
+          <input value={q} placeholder="Search application code" onChange={(e) => { setQ(e.target.value); setPage(1); }} className={controlClass} />
+        </label>
+        <label className="title-4 flex w-full flex-col gap-1 sm:w-48">
+          Status
+          <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className={controlClass}>
+            <option value="">All</option>
+            {APPLICATION_STATUSES.map((value) => <option key={value} value={value}>{value.replaceAll('_', ' ')}</option>)}
+          </select>
+        </label>
+        <label className="title-4 flex w-full flex-col gap-1 sm:w-48">
+          Source
+          <select value={sourceType} onChange={(e) => { setSourceType(e.target.value); setPage(1); }} className={controlClass}>
+            <option value="">All</option>
+            {SOURCE_TYPES.map((value) => <option key={value} value={value}>{value}</option>)}
+          </select>
+        </label>
+        {(q || status || sourceType) && <Button variant="ghost" size="sm" onClick={() => { setQ(''); setStatus(''); setSourceType(''); setPage(1); }}>Clear filters</Button>}
+      </div>
+      <div className="mt-4">
+        {loading ? <SkeletonRows rows={10} /> : error && !rows.length ? <ErrorState message={error} retry={reload} /> : !rows.length ? <EmptyState title="No applications yet." /> : (
+          <DataTable headers={['Application', 'Source', 'Selected posting', 'Status', 'Agreed', 'Closed']}>
+            {visible.map((row: any) => (
+              <tr key={row.id} className="border-t border-line">
+                <td className="body-6 p-3"><div><Link className="title-4 underline" to={`/applications/${row.id}`}>{row.applicationCode}</Link><span className="caption-5 mt-1 block text-muted">{candidateName(row.candidate)}</span></div></td>
+                <td className="body-6 p-3">{row.sourceType}</td>
+                <td className="body-6 p-3">{row.selectedJobPosting?.jobTitle?.name || <span className="text-muted">Not selected</span>}</td>
+                <td className="body-6 p-3"><StatusBadge value={row.status} /></td>
+                <td className="body-6 p-3"><Money amount={row.agreedTotalSnapshot} currency={row.currency} /></td>
+                <td className="body-6 p-3">{dateOnly(row.closedAt)}</td>
+              </tr>
+            ))}
+          </DataTable>
+        )}
+      </div>
+      {rows.length > 0 && (
+        <nav aria-label="Pagination" className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Previous</Button>
+          <span className="caption-5 text-muted">Page {page} of {pageCount} · {rows.length} total</span>
+          <Button variant="secondary" size="sm" disabled={page >= pageCount} onClick={() => setPage((value) => value + 1)}>Next</Button>
+        </nav>
+      )}
     </div>
   );
-}
-
-function PassportApplicationSearch(): JSX.Element | null {
-  const { can } = useAuth();
-  const [number, setNumber] = useState('');
-  const [rows, setRows] = useState<any[] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  if (!can('passport.lookup')) return null;
-  async function search(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setError('');
-    try { const result = await postJson<{ data: any[] }>('/intake/applications/passport-search', { passportNumber: number }); setRows(result.data); }
-    catch (e) { setRows(null); setError(e instanceof ApiError ? e.message : 'Passport search failed.'); }
-    finally { setBusy(false); }
-  }
-  return <section className="mb-6 rounded-xl border border-line p-4" aria-label="Search applications by passport number">
-    <h2 className="title-3">Find applications by passport number</h2>
-    <form onSubmit={search} className="mt-3 flex flex-wrap items-end gap-3"><label className="body-6 flex w-full max-w-sm flex-col gap-1">Passport number<input autoComplete="off" value={number} onChange={(e) => setNumber(e.target.value)} className="body-3 rounded-lg border border-line bg-bg px-3 py-2" /></label><Button type="submit" disabled={busy || !number.trim()}>{busy ? 'Searching…' : 'Search'}</Button></form>
-    {error && <p role="alert" className="body-6 mt-3 text-danger">{error}</p>}
-    {rows && (rows.length ? <ul className="mt-3 divide-y divide-line rounded-lg border border-line">{rows.map((row) => <li key={row.id}><Link to={`/applications/${row.id}`} className="flex flex-wrap justify-between gap-2 p-3 hover:bg-surface"><span>{row.candidate.fullName} · {row.position?.jobTitle?.title ?? 'Position not assigned'} · {row.position?.demand?.employer?.legalName ?? 'No company'}</span><span className="caption-5 text-muted">{row.code}</span></Link></li>)}</ul> : <p className="body-6 mt-3 text-muted">No applications found for that passport.</p>)}
-  </section>;
 }
 
 export function ApplicationDetailPage(): JSX.Element {
   const { can } = useAuth();
   const { id } = useParams();
-  if (!can('application.read')) return <AccessDenied />;
-  return (
-    <DetailPage
-      cfg={{
-        resource: 'applications',
-        title: (r: any) => r.code,
-        fields: [
-          { label: 'Candidate', value: (r: any) => r.candidate?.fullName || 'None' },
-          { label: 'Position', value: (r: any) => r.position?.jobTitle?.title || 'None' },
-          { label: 'Destination', value: (r: any) => r.position?.demand?.destinationCountry?.name || 'Not assigned' },
-          { label: 'Demand ID', value: (r: any) => r.position?.demand?.reference || 'None' },
-          { label: 'Company', value: (r: any) => r.position?.demand?.employer?.legalName || 'None' },
-          { label: 'Overseas agency', value: (r: any) => r.position?.demand?.overseasAgency?.name || 'None' },
-          { label: 'Source', value: (r: any) => r.sourceType },
-          { label: 'Lifecycle', value: (r: any) => <StatusBadge value={r.lifecycleStatus} /> },
-          { label: 'Preferred positions', value: (r: any) => (r.positionPreferences ?? []).map((link: any) => `${link.position?.jobTitle?.title ?? 'Position'} · ${link.position?.demand?.destinationCountry?.name ?? 'Destination'} · ${link.position?.demand?.reference ?? ''}`).join(', ') || 'No preferences recorded' },
-          { label: 'Agreed amount', value: (r: any) => <Money amount={r.agreedAmountSnapshot} currency={r.currency} /> },
-          { label: 'Package total', value: (r: any) => <Money amount={r.packageTotalSnapshot} currency={r.currency} /> },
-          { label: 'Opened', value: (r: any) => r.openedAt ? String(r.openedAt).slice(0, 10) : 'None' },
-        ],
-        primary: {
-          label: 'Change status',
-          perm: ['application.update'],
-          form: {
-            title: 'Change status',
-            path: `/resource/applications/${id}/status`,
-            fields: [
-              { name: 'status', label: 'Status', type: 'select', required: true, options: MANUAL_LIFECYCLE.map((v) => ({ value: v, label: v })) },
-              { name: 'reason', label: 'Reason', type: 'textarea', required: true },
-            ],
-          },
-        },
-        tabs: [
-          { key: 'finance', label: 'Finance', render: () => <ApplicationFinance id={id ?? ''} /> },
-          {
-            key: 'payments',
-            label: 'Payments',
-            render: () => (
-              <ListPage
-                cfg={{
-                  title: 'Payments',
-                  resource: 'candidate-payments',
-                  fixed: { applicationId: id ?? '' },
-                  embedded: true,
-                  columns: [
-                    { header: 'Received', cell: (r: any) => String(r.receivedOn).slice(0, 10) },
-                    { header: 'Amount', cell: (r: any) => <Money amount={r.amount} currency={r.currency} /> },
-                    { header: 'Method', cell: (r: any) => r.method },
-                    { header: 'Receipt', cell: (r: any) => r.receiptNumber },
-                  ],
-                  empty: { title: 'No payments yet.' },
-                }}
-              />
-            ),
-          },
-          { key: 'placement', label: 'Position preferences', render: () => <ApplicationPlacement id={id ?? ''} /> },
-          {
-            key: 'installments',
-            label: 'Installments',
-            render: () => (
-              <ListPage
-                cfg={{
-                  title: 'Installments',
-                  resource: 'installments',
-                  fixed: { applicationId: id ?? '' },
-                  embedded: true,
-                  columns: [
-                    { header: 'Seq', cell: (r: any) => r.seq },
-                    { header: 'Label', cell: (r: any) => r.label },
-                    { header: 'Expected', cell: (r: any) => <Money amount={r.expectedAmount} currency={r.application?.currency ?? 'NPR'} /> },
-                    { header: 'Due', cell: (r: any) => r.dueOn ? String(r.dueOn).slice(0, 10) : 'None' },
-                  ],
-                  empty: { title: 'No installments yet.' },
-                }}
-              />
-            ),
-          },
-          {
-            key: 'history',
-            label: 'Status history',
-            render: () => (
-              <ListPage
-                cfg={{
-                  title: 'Status history',
-                  resource: 'status-history',
-                  fixed: { applicationId: id ?? '' },
-                  embedded: true,
-                  columns: [
-                    { header: 'From', cell: (r: any) => r.fromStatus ? <StatusBadge value={r.fromStatus} /> : 'None' },
-                    { header: 'To', cell: (r: any) => <StatusBadge value={r.toStatus} /> },
-                    { header: 'Reason', cell: (r: any) => r.reason || 'None' },
-                    { header: 'Changed', cell: (r: any) => String(r.changedAt).slice(0, 10) },
-                  ],
-                  empty: { title: 'No status history yet.' },
-                }}
-              />
-            ),
-          },
-          {
-            key: 'settlements',
-            label: 'Settlements',
-            render: () => (
-              <ListPage
-                cfg={{
-                  title: 'Settlements',
-                  resource: 'settlements',
-                  fixed: { applicationId: id ?? '' },
-                  embedded: true,
-                  columns: [
-                    { header: 'Revision', cell: (r: any) => r.revisionNo },
-                    { header: 'Status', cell: (r: any) => <StatusBadge value={r.status} /> },
-                    { header: 'Refund due', cell: (r: any) => <Money amount={r.refundDue} currency={r.currency} /> },
-                    { header: 'Reason', cell: (r: any) => r.stopReason },
-                  ],
-                  empty: { title: 'No settlements yet.' },
-                }}
-              />
-            ),
-          },
-        ],
-      }}
-    />
-  );
+  if (!can('CEO', 'STAFF')) return <AccessDenied />;
+  return <ApplicationDetail id={id ?? ''} />;
 }
 
-function ApplicationPlacement({ id }: { id: string }): JSX.Element {
-  const { can } = useAuth();
-  const { data, loading, error, reload } = useOne<any>('applications', id);
-  const [positionId, setPositionId] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
-  if (loading) return <SkeletonRows rows={3} />;
+function ApplicationDetail({ id }: { id: string }): JSX.Element {
+  const { isCeo } = useAuth();
+  const { data, loading, error, reload } = useApiData<any>(`/intake/applications/${id}`);
+  const { data: summary, reload: reloadSummary } = useApiData<any>(`/finance/application/${id}`);
+  const { data: referralPartner } = useOne<any>('referral-partners', data?.referralPartnerId ? String(data.referralPartnerId) : undefined);
+  const [tab, setTab] = useState('overview');
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [postingOpen, setPostingOpen] = useState(false);
+  const [documentOpen, setDocumentOpen] = useState(false);
+  const [candidateDocumentOpen, setCandidateDocumentOpen] = useState(false);
+  const [interviewOpen, setInterviewOpen] = useState(false);
+  const [deploymentOpen, setDeploymentOpen] = useState(false);
+  const [paymentOpen, setPaymentOpen] = useState(false);
+  const [chargeOpen, setChargeOpen] = useState(false);
+  const [settlementOpen, setSettlementOpen] = useState(false);
+  const [refundOpen, setRefundOpen] = useState(false);
+  const [commissionOpen, setCommissionOpen] = useState(false);
+  const [commissionPaymentOpen, setCommissionPaymentOpen] = useState(false);
+  const [actionError, setActionError] = useState('');
+
+  if (loading) return <SkeletonRows />;
   if (error || !data) return <ErrorState message={error || 'Application not found.'} retry={reload} />;
-  const preferences = data.positionPreferences ?? [];
-  async function assign() {
-    if (!positionId) return;
-    setBusy(true); setMessage('');
-    try { await postJson(`/intake/applications/${id}/assign-position`, { positionId }); setMessage('Position assigned. It is not counted as selected until a selection is recorded.'); reload(); }
-    catch (e) { setMessage(e instanceof ApiError ? e.message : 'Could not assign this position.'); }
-    finally { setBusy(false); }
-  }
-  return <section className="space-y-4">
-    <div><h2 className="title-3">Candidate preferences</h2><ul className="mt-2 divide-y divide-line border-y border-line">{preferences.map((link: any) => <li key={link.positionId} className="py-3"><p className="title-4">{link.position?.jobTitle?.title ?? 'Position'}</p><p className="caption-5 mt-1 text-muted">{link.position?.demand?.destinationCountry?.name} · {link.position?.demand?.employer?.legalName} · {link.position?.demand?.reference}</p></li>)}</ul></div>
-    <div className="rounded-lg border border-line p-4"><h3 className="title-4">Final placement</h3>{data.position ? <p className="body-6 mt-2">Assigned to {data.position.jobTitle?.title} · {data.position.demand?.reference}. Selection is managed from the demand’s worker list.</p> : !can('application.update') ? <p className="body-6 mt-2 text-muted">You do not have permission to assign a final position.</p> : preferences.length ? <div className="mt-3 flex flex-wrap items-end gap-3"><label className="body-6 flex min-w-64 flex-col gap-1">Choose one preferred position<select value={positionId} onChange={(e) => setPositionId(e.target.value)} className="body-3 rounded-lg border border-line bg-bg px-3 py-2"><option value="">Select position</option>{preferences.map((link: any) => <option key={link.positionId} value={link.positionId}>{link.position?.jobTitle?.title} · {link.position?.demand?.reference}</option>)}</select></label><Button disabled={!positionId || busy} onClick={() => void assign()}>{busy ? 'Assigning…' : 'Assign position'}</Button></div> : <p className="body-6 mt-2 text-muted">No position preferences were recorded for this application.</p>}{message && <p role="status" className="body-6 mt-2 text-muted">{message}</p>}</div>
-  </section>;
-}
 
-function CandidatePassports({ id }: { id: string }): JSX.Element {
-  const { can } = useAuth();
-  const [adding, setAdding] = useState(false);
-  const { data, loading, error, reload } = useJson<any[]>(`/intake/candidates/${id}/passports`);
-  if (loading) return <SkeletonRows />;
-  if (error) return <ErrorState message={error} retry={reload} />;
-  if (!data?.length) return <div><EmptyState title="No passports on file." hint="Add a passport to release no-passport holds." />{can('candidate.update') && <div className="mt-3"><Button size="sm" onClick={() => setAdding(true)}>Add passport</Button></div>}{adding && <PassportForm id={id} close={() => setAdding(false)} saved={() => { setAdding(false); reload(); }} />}</div>;
+  const preferences: any[] = data.preferences ?? [];
+  const installments: any[] = data.paymentPlan?.installments ?? [];
+  const payments: any[] = data.payments ?? [];
+  const charges: any[] = data.additionalCharges ?? [];
+  const documents: any[] = data.documents ?? [];
+  const interviews: any[] = data.interviews ?? [];
+  const timeline: any[] = data.timelineEvents ?? [];
+  const postingLabel = (postingId: any) => preferences.find((item) => item.jobPostingId === postingId)?.jobPosting?.jobTitle?.name || '—';
+  const tabs = [
+    { key: 'overview', label: 'Overview' },
+    { key: 'documents', label: 'Documents' },
+    { key: 'timeline', label: 'Timeline' },
+    { key: 'interviews', label: 'Interviews' },
+    { key: 'deployment', label: 'Deployment' },
+    { key: 'finance', label: 'Finance' },
+    ...(isCeo ? [{ key: 'settlement', label: 'Settlement & refunds' }, { key: 'company-expenses', label: 'Company expenses' }, { key: 'commission', label: 'Commission' }] : []),
+  ];
+  const active = tabs.find((item) => item.key === tab) ?? tabs[0];
+
+  async function createPaymentPlan() {
+    setActionError('');
+    try {
+      await api(`/finance/applications/${id}/payment-plan`, { method: 'POST' });
+      reload();
+      reloadSummary();
+    } catch (err) {
+      setActionError(errorText(err));
+    }
+  }
+
+  async function approveSettlement(settlementId: any) {
+    setActionError('');
+    try {
+      await api(`/finance/settlements/${settlementId}/approve`, { method: 'POST' });
+      reload();
+    } catch (err) {
+      setActionError(errorText(err));
+    }
+  }
+
   return (
-    <div className="overflow-hidden rounded-2xl border border-line">
-      <div className="w-full overflow-x-auto">
-        <table className="w-full min-w-[24rem] border-collapse text-left">
-          <thead className="bg-surface"><tr>{['Status', ...(can('passport.view_number') ? ['Passport number'] : []), 'Current', 'Issue', 'Expiry'].map((h) => <th key={h} scope="col" className="caption-4 p-3">{h}</th>)}</tr></thead>
-          <tbody>
-            {data.map((r: any) => (
-              <tr key={r.id} className="border-t border-line">
-                <td className="body-6 p-3"><StatusBadge value={r.status} /></td>
-                {can('passport.view_number') && <td className="body-6 p-3">{r.passportNumber}</td>}
-                <td className="body-6 p-3">{r.isCurrent ? 'Yes' : 'No'}</td>
-                <td className="body-6 p-3">{String(r.issueDate).slice(0, 10)}</td>
-                <td className="body-6 p-3">{String(r.expiryDate).slice(0, 10)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {can('candidate.update') && <div className="p-3"><Button size="sm" onClick={() => setAdding(true)}>Add passport</Button></div>}
-      {adding && <PassportForm id={id} close={() => setAdding(false)} saved={() => { setAdding(false); reload(); }} />}
+    <div className="min-w-0">
+      <PageHeader
+        title={data.applicationCode}
+        hint={`${candidateName(data.candidate)} · ${data.status.replaceAll('_', ' ')}`}
+        actions={<Button onClick={() => setStatusOpen(true)}>Change status</Button>}
+      />
+      {actionError && <p role="alert" className="body-6 mb-4 text-danger">{actionError}</p>}
+      <dl className="mt-2 grid gap-4 sm:grid-cols-2">
+        {[
+          ['Candidate', data.candidate ? <Link className="underline" to={`/candidates/${data.candidateId}`}>{candidateName(data.candidate)}</Link> : '—'],
+          ['Status', <StatusBadge value={data.status} />],
+          ['Hold reason', data.holdReason || '—'],
+          ['Closed', dateTime(data.closedAt)],
+          ['Source', data.sourceType],
+          ['Referral partner', referralPartner?.name || String(data.referralPartnerId ?? '—')],
+          ['Selected posting', data.selectedJobPosting?.jobTitle?.name || 'Not selected'],
+          ['Price version', data.priceVersionId ? `#${data.priceVersionId}` : '—'],
+          ['Agreed base', <Money amount={data.agreedBaseAmount} currency={data.currency} />],
+          ['Agreed total', <Money amount={data.agreedTotalSnapshot} currency={data.currency} />],
+          ['Applied', dateTime(data.appliedAt)],
+          ['Passport', data.usedPassport ? dateOnly(data.usedPassport.expiryDate) : '—'],
+        ].map(([label, value]) => (
+          <div key={String(label)} className="border-b border-line pb-3">
+            <dt className="caption-5 text-muted">{label}</dt>
+            <dd className="body-5 mt-1">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <section className="mt-8" aria-label={active.label}>
+        <Tabs tabs={tabs} value={active.key} onChange={setTab} />
+        <TabPanel label={active.label}>
+          {active.key === 'overview' && (
+            <div className="space-y-6">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="title-3">Job preferences</h2>
+                  {!data.selectedJobPostingId && <Button size="sm" onClick={() => setPostingOpen(true)}>Select posting</Button>}
+                </div>
+                <div className="mt-3">
+                  {preferences.length ? (
+                    <DataTable headers={['Order', 'Posting', 'Outcome']}>
+                      {preferences.map((item: any) => (
+                        <tr key={item.jobPostingId} className="border-t border-line">
+                          <td className="body-6 p-3">{item.preferenceOrder}</td>
+                          <td className="body-6 p-3">{item.jobPosting?.jobTitle?.name || `Posting #${item.jobPostingId}`}</td>
+                          <td className="body-6 p-3">{item.outcome || '—'}</td>
+                        </tr>
+                      ))}
+                    </DataTable>
+                  ) : <EmptyState title="No job preferences recorded." />}
+                </div>
+              </div>
+              <div>
+                <h2 className="title-3">Price components</h2>
+                <div className="mt-3">
+                  {(data.priceComponents ?? []).length || (data.priceVersion?.components ?? []).length ? (
+                    <DataTable headers={['Component', 'Amount', 'Currency']}>
+                      {(data.priceComponents?.length ? data.priceComponents : data.priceVersion?.components ?? []).map((item: any, index: number) => (
+                        <tr key={item.id ?? index} className="border-t border-line">
+                          <td className="body-6 p-3">{item.componentName ?? item.name}</td>
+                          <td className="body-6 p-3"><Money amount={item.amount} currency={item.currency ?? data.currency} /></td>
+                          <td className="body-6 p-3">{item.currency ?? data.currency}</td>
+                        </tr>
+                      ))}
+                    </DataTable>
+                  ) : <EmptyState title="No price components recorded." />}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {active.key === 'documents' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => setDocumentOpen(true)}>Upload document</Button>
+                <Button size="sm" variant="secondary" onClick={() => setCandidateDocumentOpen(true)}>Link candidate document</Button>
+              </div>
+              {documents.length ? (
+                <DataTable headers={['Type', 'Number', 'Verification', 'Version', 'Issue', 'Expiry', 'File']}>
+                  {documents.map((doc: any) => (
+                    <tr key={doc.id} className="border-t border-line">
+                      <td className="body-6 p-3">{doc.documentType}</td>
+                      <td className="body-6 p-3">{doc.documentNumber || '—'}</td>
+                      <td className="body-6 p-3"><StatusBadge value={doc.verificationStatus} /></td>
+                      <td className="body-6 p-3">{doc.versionNumber}</td>
+                      <td className="body-6 p-3">{dateOnly(doc.issueDate)}</td>
+                      <td className="body-6 p-3">{dateOnly(doc.expiryDate)}</td>
+                      <td className="body-6 p-3"><Button size="sm" variant="ghost" onClick={() => void downloadFile(doc.storedFileId, doc.documentType)}>Download</Button></td>
+                    </tr>
+                  ))}
+                </DataTable>
+              ) : <EmptyState title="No documents yet." />}
+            </div>
+          )}
+
+          {active.key === 'timeline' && (
+            timeline.length ? (
+              <DataTable headers={['When', 'Event', 'Title', 'From', 'To', 'Details']}>
+                {timeline.map((event: any) => (
+                  <tr key={event.id} className="border-t border-line">
+                    <td className="body-6 p-3">{dateTime(event.occurredAt)}</td>
+                    <td className="body-6 p-3">{event.eventType}</td>
+                    <td className="body-6 p-3">{event.title}</td>
+                    <td className="body-6 p-3">{event.fromStatus || '—'}</td>
+                    <td className="body-6 p-3">{event.toStatus || '—'}</td>
+                    <td className="body-6 p-3">{event.description || '—'}</td>
+                  </tr>
+                ))}
+              </DataTable>
+            ) : <EmptyState title="No timeline events yet." />
+          )}
+
+          {active.key === 'interviews' && (
+            <div className="space-y-4">
+              <div><Button size="sm" onClick={() => setInterviewOpen(true)}>Schedule interview</Button></div>
+              {interviews.length ? (
+                <DataTable headers={['Round', 'Posting', 'Scheduled', 'Completed', 'Result', 'Notes', 'Actions']}>
+                  {interviews.map((interview: any) => (
+                    <tr key={interview.id} className="border-t border-line">
+                      <td className="body-6 p-3">{interview.roundType}</td>
+                      <td className="body-6 p-3">{postingLabel(interview.jobPostingId)}</td>
+                      <td className="body-6 p-3">{dateTime(interview.scheduledAt)}</td>
+                      <td className="body-6 p-3">{dateTime(interview.completedAt)}</td>
+                      <td className="body-6 p-3">{interview.result || '—'}</td>
+                      <td className="body-6 p-3">{interview.notes || '—'}</td>
+                      <td className="body-6 p-3"><InterviewUpdateDialog interview={interview} onSaved={reload} /></td>
+                    </tr>
+                  ))}
+                </DataTable>
+              ) : <EmptyState title="No interviews recorded." />}
+            </div>
+          )}
+
+          {active.key === 'deployment' && (
+            <div className="space-y-4">
+              <div><Button size="sm" onClick={() => setDeploymentOpen(true)}>Update deployment</Button></div>
+              <dl className="grid gap-4 sm:grid-cols-2">
+                {[
+                  ['Status', data.deployment?.status || 'PENDING'],
+                  ['Sent to company', dateTime(data.deployment?.sentToCompanyAt)],
+                  ['Sent to', data.deployment?.sentTo || '—'],
+                  ['Departed Nepal', dateTime(data.deployment?.departedNepalAt)],
+                  ['Flight reference', data.deployment?.flightReference || '—'],
+                  ['Arrived', dateTime(data.deployment?.arrivedAt)],
+                  ['Joined company', dateTime(data.deployment?.joinedCompanyAt)],
+                  ['Notes', data.deployment?.notes || '—'],
+                ].map(([label, value]) => (
+                  <div key={String(label)} className="border-b border-line pb-3">
+                    <dt className="caption-5 text-muted">{label}</dt>
+                    <dd className="body-5 mt-1">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
+
+          {active.key === 'finance' && (
+            <div className="space-y-6">
+              <dl className="grid gap-4 sm:grid-cols-2">
+                <div className="border-b border-line pb-3"><dt className="caption-5 text-muted">Received</dt><dd className="body-5 mt-1"><Money amount={summary?.received} currency={data.currency} /></dd></div>
+                <div className="border-b border-line pb-3"><dt className="caption-5 text-muted">Additional charges</dt><dd className="body-5 mt-1"><Money amount={summary?.additionalCharges} currency={data.currency} /></dd></div>
+                {isCeo && [
+                  ['Refunds paid', summary?.refunded],
+                  ['Commission agreed', summary?.commissionAgreed],
+                  ['Commission paid', summary?.commissionPaid],
+                  ['Refund due', summary?.refundDue],
+                  ['Outstanding', summary?.outstanding],
+                ].map(([label, value]) => (
+                  <div key={String(label)} className="border-b border-line pb-3"><dt className="caption-5 text-muted">{label}</dt><dd className="body-5 mt-1"><Money amount={value as string} currency={data.currency} /></dd></div>
+                ))}
+              </dl>
+              <div className="flex flex-wrap gap-2">
+                {!data.paymentPlan && <Button size="sm" onClick={() => void createPaymentPlan()}>Create payment plan</Button>}
+                <Button size="sm" variant="secondary" onClick={() => setPaymentOpen(true)}>Record payment</Button>
+                <Button size="sm" variant="secondary" onClick={() => setChargeOpen(true)}>Add charge</Button>
+              </div>
+              <div>
+                <h2 className="title-3">Installments</h2>
+                <div className="mt-3">
+                  {installments.length ? (
+                    <DataTable headers={['Seq', 'Milestone', 'Trigger', 'Percentage', 'Due', 'Due date', 'Status', 'Action']}>
+                      {installments.map((installment: any) => (
+                        <tr key={installment.id} className="border-t border-line">
+                          <td className="body-6 p-3">{installment.sequenceNumber}</td>
+                          <td className="body-6 p-3">{installment.milestoneNameSnapshot}</td>
+                          <td className="body-6 p-3">{installment.triggerEventSnapshot || '—'}</td>
+                          <td className="body-6 p-3">{installment.percentageSnapshot}%</td>
+                          <td className="body-6 p-3"><Money amount={installment.amountDue} currency={data.currency} /></td>
+                          <td className="body-6 p-3">{dateOnly(installment.dueDate)}</td>
+                          <td className="body-6 p-3"><StatusBadge value={installment.status} /></td>
+                          <td className="body-6 p-3">{installment.triggeredAt ? dateTime(installment.triggeredAt) : <InstallmentTriggerDialog installment={installment} onSaved={reload} />}</td>
+                        </tr>
+                      ))}
+                    </DataTable>
+                  ) : <EmptyState title="No installments yet." hint="Create a payment plan to generate installments from the active template." />}
+                </div>
+              </div>
+              <div>
+                <h2 className="title-3">Payments</h2>
+                <div className="mt-3">
+                  {payments.length ? (
+                    <DataTable headers={['Received', 'Amount', 'Method', 'Reference', 'Allocations', 'Receipt']}>
+                      {payments.map((payment: any) => (
+                        <tr key={payment.id} className="border-t border-line">
+                          <td className="body-6 p-3">{dateTime(payment.receivedAt)}</td>
+                          <td className="body-6 p-3"><Money amount={payment.amountReceived} currency={payment.currency} /></td>
+                          <td className="body-6 p-3">{payment.paymentMethod || '—'}</td>
+                          <td className="body-6 p-3">{payment.transactionReference || '—'}</td>
+                          <td className="body-6 p-3">{(payment.allocations ?? []).map((allocation: any) => `${allocation.installmentId ? `Installment #${allocation.installmentId}` : `Charge #${allocation.additionalChargeId}`}: ${allocation.amount}`).join('; ') || '—'}</td>
+                          <td className="body-6 p-3">{payment.receiptFileId ? <Button size="sm" variant="ghost" onClick={() => void downloadFile(payment.receiptFileId, 'receipt')}>Download</Button> : '—'}</td>
+                        </tr>
+                      ))}
+                    </DataTable>
+                  ) : <EmptyState title="No payments yet." />}
+                </div>
+              </div>
+              <div>
+                <h2 className="title-3">Additional charges</h2>
+                <div className="mt-3">
+                  {charges.length ? (
+                    <DataTable headers={['Description', 'Amount', 'Status', 'Charged']}>
+                      {charges.map((charge: any) => (
+                        <tr key={charge.id} className="border-t border-line">
+                          <td className="body-6 p-3">{charge.description}</td>
+                          <td className="body-6 p-3"><Money amount={charge.amount} currency={charge.currency} /></td>
+                          <td className="body-6 p-3"><StatusBadge value={charge.status} /></td>
+                          <td className="body-6 p-3">{dateTime(charge.chargedAt)}</td>
+                        </tr>
+                      ))}
+                    </DataTable>
+                  ) : <EmptyState title="No additional charges yet." />}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {isCeo && active.key === 'settlement' && (
+            <div className="space-y-4">
+              {data.settlement ? (
+                <>
+                  <dl className="grid gap-4 sm:grid-cols-2">
+                    {[
+                      ['Status', <StatusBadge value={data.settlement.status} />],
+                      ['Reason', data.settlement.reason],
+                      ['Received', <Money amount={data.settlement.totalReceivedSnapshot} currency={data.settlement.currency} />],
+                      ['Deductions', <Money amount={data.settlement.totalDeductions} currency={data.settlement.currency} />],
+                      ['Refund due', <Money amount={data.settlement.refundDue} currency={data.settlement.currency} />],
+                      ['Calculated', dateTime(data.settlement.calculatedAt)],
+                    ].map(([label, value]) => (
+                      <div key={String(label)} className="border-b border-line pb-3"><dt className="caption-5 text-muted">{label}</dt><dd className="body-5 mt-1">{value}</dd></div>
+                    ))}
+                  </dl>
+                  {(data.settlement.lines ?? []).length > 0 && (
+                    <DataTable headers={['Type', 'Description', 'Retained', 'Currency']}>
+                      {data.settlement.lines.map((line: any) => (
+                        <tr key={line.id} className="border-t border-line"><td className="body-6 p-3">{line.deductionType}</td><td className="body-6 p-3">{line.description}</td><td className="body-6 p-3"><Money amount={line.retainedAmount} currency={line.currency} /></td><td className="body-6 p-3">{line.currency}</td></tr>
+                      ))}
+                    </DataTable>
+                  )}
+                  {(data.settlement.refunds ?? []).length > 0 && (
+                    <DataTable headers={['Refunded', 'Amount', 'Method', 'Reference']}>
+                      {data.settlement.refunds.map((refund: any) => (
+                        <tr key={refund.id} className="border-t border-line"><td className="body-6 p-3">{dateTime(refund.refundedAt)}</td><td className="body-6 p-3"><Money amount={refund.amountRefunded} currency={refund.currency} /></td><td className="body-6 p-3">{refund.paymentMethod || '—'}</td><td className="body-6 p-3">{refund.transactionReference || '—'}</td></tr>
+                      ))}
+                    </DataTable>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {data.settlement.status !== 'APPROVED' && <Button size="sm" onClick={() => void approveSettlement(data.settlement.id)}>Approve settlement</Button>}
+                    {data.settlement.status === 'APPROVED' && <Button size="sm" onClick={() => setRefundOpen(true)}>Record refund</Button>}
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <EmptyState title="No settlement recorded." hint="Prepare a settlement after receipts are reviewed." />
+                  <div className="mt-3"><Button size="sm" onClick={() => setSettlementOpen(true)}>Prepare settlement</Button></div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {isCeo && active.key === 'company-expenses' && (
+            <ListPage<any>
+              cfg={{
+                title: 'Company expenses',
+                resource: 'company-expenses',
+                fixed: { applicationId: id },
+                embedded: true,
+                columns: [
+                  { header: 'Date', cell: (row: any) => dateOnly(row.expenseDate) },
+                  { header: 'Description', cell: (row: any) => row.description },
+                  { header: 'Category', cell: (row: any) => row.expenseCategoryId },
+                  { header: 'Amount', cell: (row: any) => <Money amount={row.amount} currency={row.currency} /> },
+                  { header: 'Payment', cell: (row: any) => <StatusBadge value={row.paymentStatus} /> },
+                ],
+                primary: {
+                  label: 'Record expense',
+                  form: {
+                    title: 'Record company expense',
+                    path: '/finance/company-expenses',
+                    fields: [
+                      { name: 'applicationId', label: 'Application', type: 'hidden' },
+                      { name: 'expenseCategoryId', label: 'Category', type: 'select', required: true, optionsResource: { resource: 'expense-categories', label: (row: any) => row.name } },
+                      { name: 'description', label: 'Description', required: true },
+                      { name: 'payee', label: 'Payee' },
+                      { name: 'amount', label: 'Amount', type: 'number', required: true },
+                      { name: 'currency', label: 'Currency', required: true },
+                      { name: 'expenseDate', label: 'Expense date', type: 'date', required: true },
+                      { name: 'expenseFrequency', label: 'Frequency' },
+                      { name: 'paymentStatus', label: 'Payment status', required: true },
+                      { name: 'paidAt', label: 'Paid on', type: 'date' },
+                      { name: 'paymentMethod', label: 'Payment method' },
+                      { name: 'reference', label: 'Reference' },
+                    ],
+                  },
+                  initial: { applicationId: id },
+                },
+                empty: { title: 'No company expenses for this application.' },
+              }}
+            />
+          )}
+
+          {isCeo && active.key === 'commission' && (
+            <div className="space-y-4">
+              {data.commission ? (
+                <>
+                  <dl className="grid gap-4 sm:grid-cols-2">
+                    <div className="border-b border-line pb-3"><dt className="caption-5 text-muted">Agreed amount</dt><dd className="body-5 mt-1"><Money amount={data.commission.agreedAmount} currency={data.commission.currency} /></dd></div>
+                    <div className="border-b border-line pb-3"><dt className="caption-5 text-muted">Status</dt><dd className="body-5 mt-1"><StatusBadge value={data.commission.status} /></dd></div>
+                  </dl>
+                  <Button size="sm" onClick={() => setCommissionPaymentOpen(true)}>Record commission payment</Button>
+                  {(data.commission.payments ?? []).length > 0 && (
+                    <DataTable headers={['Paid', 'Amount', 'Method', 'Reference']}>
+                      {data.commission.payments.map((payment: any) => (
+                        <tr key={payment.id} className="border-t border-line"><td className="body-6 p-3">{dateTime(payment.paidAt)}</td><td className="body-6 p-3"><Money amount={payment.amountPaid} currency={payment.currency} /></td><td className="body-6 p-3">{payment.paymentMethod || '—'}</td><td className="body-6 p-3">{payment.transactionReference || '—'}</td></tr>
+                      ))}
+                    </DataTable>
+                  )}
+                </>
+              ) : (
+                <div>
+                  <EmptyState title="No commission recorded." hint="Referral commissions are visible to CEO users only." />
+                  {data.referralPartnerId && <div className="mt-3"><Button size="sm" onClick={() => setCommissionOpen(true)}>Set commission</Button></div>}
+                </div>
+              )}
+            </div>
+          )}
+        </TabPanel>
+      </section>
+
+      <ApiFormDialog
+        open={statusOpen}
+        form={{
+          title: 'Change status',
+          path: `/intake/applications/${id}/status`,
+          method: 'PATCH',
+          reason: true,
+          fields: [
+            { name: 'status', label: 'Status', type: 'select', required: true, options: APPLICATION_STATUSES.map((value) => ({ value, label: value })) },
+            { name: 'holdReason', label: 'Hold reason' },
+            { name: 'closedAt', label: 'Closed at', help: 'ISO date or date and time, when closing.' },
+          ],
+        }}
+        initial={{ status: data.status, holdReason: data.holdReason, closedAt: data.closedAt ? dateTime(data.closedAt) : '' }}
+        onClose={() => setStatusOpen(false)}
+        onSaved={reload}
+      />
+      <ApiFormDialog
+        open={postingOpen}
+        form={{
+          title: 'Select posting',
+          path: `/intake/applications/${id}/select-posting`,
+          fields: [{ name: 'jobPostingId', label: 'Preferred posting', type: 'select', required: true, options: preferences.map((item: any) => ({ value: String(item.jobPostingId), label: item.jobPosting?.jobTitle?.name || `Posting #${item.jobPostingId}` })) }],
+        }}
+        onClose={() => setPostingOpen(false)}
+        onSaved={reload}
+      />
+      {documentOpen && <DocumentUploadDialog applicationId={id} onClose={() => setDocumentOpen(false)} onSaved={() => { setDocumentOpen(false); reload(); }} />}
+      <ApiFormDialog
+        open={candidateDocumentOpen}
+        form={{
+          title: 'Link candidate document',
+          path: `/intake/applications/${id}/candidate-documents`,
+          fields: [
+            { name: 'candidateDocumentId', label: 'Candidate document', type: 'select', required: true, optionsResource: { resource: 'candidate-documents', label: (row: any) => `${row.documentType} · version ${row.versionNumber}`, params: { candidateId: data.candidateId } } },
+            { name: 'purpose', label: 'Purpose' },
+          ],
+        }}
+        onClose={() => setCandidateDocumentOpen(false)}
+        onSaved={reload}
+      />
+      <ApiFormDialog
+        open={interviewOpen}
+        form={{
+          title: 'Schedule interview',
+          path: `/intake/applications/${id}/interviews`,
+          fields: [
+            { name: 'jobPostingId', label: 'Posting', type: 'select', options: preferences.map((item: any) => ({ value: String(item.jobPostingId), label: item.jobPosting?.jobTitle?.name || `Posting #${item.jobPostingId}` })) },
+            { name: 'roundType', label: 'Round', required: true },
+            { name: 'scheduledAt', label: 'Scheduled at', placeholder: '2026-12-01T10:00:00Z' },
+            { name: 'result', label: 'Result' },
+            { name: 'notes', label: 'Notes', type: 'textarea' },
+          ],
+        }}
+        onClose={() => setInterviewOpen(false)}
+        onSaved={reload}
+      />
+      {deploymentOpen && <DeploymentDialog applicationId={id} deployment={data.deployment} onClose={() => setDeploymentOpen(false)} onSaved={() => { setDeploymentOpen(false); reload(); }} />}
+      {paymentOpen && (
+        <PaymentDialog
+          applicationId={id}
+          currency={data.currency}
+          installments={installments}
+          charges={charges}
+          onClose={() => setPaymentOpen(false)}
+          onSaved={() => { setPaymentOpen(false); reload(); reloadSummary(); }}
+        />
+      )}
+      <ApiFormDialog
+        open={chargeOpen}
+        form={{
+          title: 'Add charge',
+          path: '/finance/additional-charges',
+          fields: [
+            { name: 'applicationId', label: 'Application', type: 'hidden' },
+            ...(isCeo ? [{ name: 'companyExpenseId', label: 'Company expense', type: 'select' as const, optionsResource: { resource: 'company-expenses', label: (row: any) => `${row.description} · ${row.amount} ${row.currency}`, params: { applicationId: id } } }] : []),
+            { name: 'description', label: 'Description', required: true },
+            { name: 'amount', label: 'Amount', type: 'number', required: true },
+            { name: 'currency', label: 'Currency', required: true },
+          ],
+        }}
+        initial={{ applicationId: id, currency: data.currency }}
+        onClose={() => setChargeOpen(false)}
+        onSaved={() => { reload(); reloadSummary(); }}
+      />
+      {isCeo && (
+        <>
+          <ApiFormDialog
+            open={settlementOpen}
+            form={{
+              title: 'Prepare settlement',
+              path: '/finance/settlements',
+              fields: [
+                { name: 'applicationId', label: 'Application', type: 'hidden' },
+                { name: 'reason', label: 'Reason', type: 'textarea', required: true },
+                { name: 'currency', label: 'Currency', required: true },
+                { name: 'companyExpenseId', label: 'Company expense', type: 'select', optionsResource: { resource: 'company-expenses', label: (row: any) => `${row.description} · ${row.amount} ${row.currency}`, params: { applicationId: id } } },
+                { name: 'deductionType', label: 'Deduction type' },
+                { name: 'description', label: 'Deduction description' },
+                { name: 'retainedAmount', label: 'Retained amount', type: 'number' },
+              ],
+              transform: (body) => {
+                const { deductionType, description, retainedAmount, companyExpenseId, ...rest } = body;
+                const lines = deductionType || description || retainedAmount
+                  ? [{ deductionType: deductionType || 'DEDUCTION', description: description || 'Settlement deduction', retainedAmount: Number(retainedAmount ?? 0), companyExpenseId: companyExpenseId ? Number(companyExpenseId) : null }]
+                  : [];
+                return { ...rest, lines };
+              },
+            }}
+            initial={{ applicationId: id, currency: data.currency }}
+            onClose={() => setSettlementOpen(false)}
+            onSaved={reload}
+          />
+          <ApiFormDialog
+            open={refundOpen}
+            form={{
+              title: 'Record refund',
+              path: '/finance/refund-payments',
+              fields: [
+                { name: 'settlementId', label: 'Settlement', type: 'hidden' },
+                { name: 'amountRefunded', label: 'Amount', type: 'number', required: true },
+                { name: 'currency', label: 'Currency', required: true },
+                { name: 'paymentMethod', label: 'Payment method' },
+                { name: 'transactionReference', label: 'Transaction reference' },
+                { name: 'refundedAt', label: 'Refunded at', placeholder: '2026-12-01T10:00:00Z' },
+              ],
+            }}
+            initial={{ settlementId: data.settlement?.id, currency: data.settlement?.currency }}
+            onClose={() => setRefundOpen(false)}
+            onSaved={() => { reload(); reloadSummary(); }}
+          />
+          <ApiFormDialog
+            open={commissionOpen}
+            form={{
+              title: 'Set commission',
+              path: '/finance/commissions',
+              fields: [
+                { name: 'applicationId', label: 'Application', type: 'hidden' },
+                { name: 'referralPartnerId', label: 'Partner', type: 'hidden' },
+                { name: 'agreedAmount', label: 'Agreed amount', type: 'number', required: true },
+                { name: 'currency', label: 'Currency', required: true },
+                { name: 'notes', label: 'Notes', type: 'textarea' },
+              ],
+            }}
+            initial={{ applicationId: id, referralPartnerId: data.referralPartnerId, currency: data.currency }}
+            onClose={() => setCommissionOpen(false)}
+            onSaved={() => { reload(); reloadSummary(); }}
+          />
+          <ApiFormDialog
+            open={commissionPaymentOpen}
+            form={{
+              title: 'Record commission payment',
+              path: `/finance/commissions/${data.commission?.id}/payments`,
+              fields: [
+                { name: 'amountPaid', label: 'Amount', type: 'number', required: true },
+                { name: 'currency', label: 'Currency', required: true },
+                { name: 'paymentMethod', label: 'Payment method' },
+                { name: 'transactionReference', label: 'Transaction reference' },
+                { name: 'paidAt', label: 'Paid at', placeholder: '2026-12-01T10:00:00Z' },
+              ],
+            }}
+            initial={{ currency: data.commission?.currency }}
+            onClose={() => setCommissionPaymentOpen(false)}
+            onSaved={() => { reload(); reloadSummary(); }}
+          />
+        </>
+      )}
     </div>
   );
 }
 
-function PassportForm({ id, close, saved }: { id: string; close: () => void; saved: () => void }): JSX.Element {
-  return <FormDialog open form={{ title: 'Add passport', path: `/intake/candidates/${id}/passport`, method: 'POST', fields: [
-    { name: 'passportNumber', label: 'Passport number', required: true }, { name: 'issuingCountryId', label: 'Issuing country', type: 'select', required: true, optionsResource: { resource: 'countries', label: (country: any) => country.name } },
-    { name: 'issueDate', label: 'Issue date', type: 'date', required: true }, { name: 'expiryDate', label: 'Expiry date', type: 'date', required: true },
-  ] }} onClose={close} onSaved={saved} />;
+function InterviewUpdateDialog({ interview, onSaved }: { interview: any; onSaved: () => void }): JSX.Element {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>Update</Button>
+      <ApiFormDialog
+        open={open}
+        form={{
+          title: `Update interview · ${interview.roundType}`,
+          path: `/intake/interviews/${interview.id}`,
+          method: 'PATCH',
+          fields: [
+            { name: 'completedAt', label: 'Completed at', placeholder: '2026-12-01T10:00:00Z' },
+            { name: 'result', label: 'Result' },
+            { name: 'notes', label: 'Notes', type: 'textarea' },
+          ],
+        }}
+        initial={{ completedAt: interview.completedAt ? dateTime(interview.completedAt) : '', result: interview.result, notes: interview.notes }}
+        onClose={() => setOpen(false)}
+        onSaved={() => { setOpen(false); onSaved(); }}
+      />
+    </>
+  );
 }
 
-function ApplicationFinance({ id }: { id: string }): JSX.Element {
-  const { data, loading, error, reload } = useJson<any[]>(`/finance/application/${id}`);
-  if (loading) return <SkeletonRows />;
-  if (error) return <ErrorState message={error} retry={reload} />;
-  if (!data?.length) return <EmptyState title="No finance data yet." />;
+function InstallmentTriggerDialog({ installment, onSaved }: { installment: any; onSaved: () => void }): JSX.Element {
+  const [open, setOpen] = useState(false);
   return (
-    <div className="overflow-hidden rounded-2xl border border-line">
-      <div className="w-full overflow-x-auto">
-        <table className="w-full min-w-[32rem] border-collapse text-left">
-          <thead className="bg-surface">
-            <tr>
-              {['Currency', 'Agreed', 'Collected', 'Outstanding', 'Refunds paid', 'Retention approved', 'Settlement balance'].map((h) => (
-                <th key={h} scope="col" className="caption-4 p-3">{h}</th>
+    <>
+      <Button size="sm" variant="secondary" onClick={() => setOpen(true)}>Trigger</Button>
+      <ApiFormDialog
+        open={open}
+        form={{
+          title: `Trigger installment · ${installment.milestoneNameSnapshot}`,
+          path: `/finance/installments/${installment.id}/trigger`,
+          fields: [
+            { name: 'dueDate', label: 'Due date', type: 'date' },
+            { name: 'note', label: 'Note' },
+          ],
+        }}
+        onClose={() => setOpen(false)}
+        onSaved={() => { setOpen(false); onSaved(); }}
+      />
+    </>
+  );
+}
+
+function DocumentUploadDialog({ applicationId, onClose, onSaved }: { applicationId: string; onClose: () => void; onSaved: () => void }): JSX.Element {
+  const [documentType, setDocumentType] = useState('');
+  const [documentNumber, setDocumentNumber] = useState('');
+  const [issueDate, setIssueDate] = useState('');
+  const [expiryDate, setExpiryDate] = useState('');
+  const [verificationStatus, setVerificationStatus] = useState('PENDING');
+  const [versionNumber, setVersionNumber] = useState('1');
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!file) {
+      setError('Choose a document to upload.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const uploaded = await uploadFile(file);
+      await api(`/intake/applications/${applicationId}/documents`, {
+        method: 'POST',
+        body: {
+          storedFileId: uploaded.id,
+          documentType: documentType.trim(),
+          documentNumber: documentNumber.trim() || undefined,
+          issueDate: issueDate || undefined,
+          expiryDate: expiryDate || undefined,
+          verificationStatus,
+          versionNumber: Number(versionNumber) || 1,
+        },
+      });
+      onSaved();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog title="Upload document" onClose={onClose}>
+      <form onSubmit={(e) => void submit(e)} className="mt-4 grid gap-4 sm:grid-cols-2">
+        <label className="title-4 flex flex-col gap-1">Document type<input required value={documentType} onChange={(e) => setDocumentType(e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Document number<input value={documentNumber} onChange={(e) => setDocumentNumber(e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Issue date<input type="date" value={issueDate} onChange={(e) => setIssueDate(e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Expiry date<input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Verification<select value={verificationStatus} onChange={(e) => setVerificationStatus(e.target.value)} className={controlClass}>{VERIFICATION_STATUSES.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+        <label className="title-4 flex flex-col gap-1">Version<input type="number" min={1} value={versionNumber} onChange={(e) => setVersionNumber(e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1 sm:col-span-2">File<input required type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className={controlClass} /></label>
+        {error && <p role="alert" className="body-6 text-danger sm:col-span-2">{error}</p>}
+        <div className="flex justify-end gap-2 sm:col-span-2">
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Upload'}</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function DeploymentDialog({ applicationId, deployment, onClose, onSaved }: { applicationId: string; deployment: any; onClose: () => void; onSaved: () => void }): JSX.Element {
+  const [form, setForm] = useState({
+    status: deployment?.status || 'PENDING',
+    sentToCompanyAt: deployment?.sentToCompanyAt ? dateTime(deployment.sentToCompanyAt) : '',
+    sentTo: deployment?.sentTo || '',
+    departedNepalAt: deployment?.departedNepalAt ? dateTime(deployment.departedNepalAt) : '',
+    flightReference: deployment?.flightReference || '',
+    arrivedAt: deployment?.arrivedAt ? dateTime(deployment.arrivedAt) : '',
+    joinedCompanyAt: deployment?.joinedCompanyAt ? dateTime(deployment.joinedCompanyAt) : '',
+    notes: deployment?.notes || '',
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const set = (key: string, value: string) => setForm((current) => ({ ...current, [key]: value }));
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/intake/applications/${applicationId}/deployment`, { method: 'PUT', body: {
+        status: form.status,
+        sentToCompanyAt: form.sentToCompanyAt || null,
+        sentTo: form.sentTo || null,
+        departedNepalAt: form.departedNepalAt || null,
+        flightReference: form.flightReference || null,
+        arrivedAt: form.arrivedAt || null,
+        joinedCompanyAt: form.joinedCompanyAt || null,
+        notes: form.notes || null,
+      } });
+      onSaved();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog title="Update deployment" onClose={onClose}>
+      <form onSubmit={(e) => void submit(e)} className="mt-4 grid gap-4 sm:grid-cols-2">
+        <label className="title-4 flex flex-col gap-1">Status<input required value={form.status} onChange={(e) => set('status', e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Sent to company<input value={form.sentToCompanyAt} placeholder="2026-12-01T10:00:00Z" onChange={(e) => set('sentToCompanyAt', e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Sent to<input value={form.sentTo} onChange={(e) => set('sentTo', e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Departed Nepal<input value={form.departedNepalAt} placeholder="2026-12-01T10:00:00Z" onChange={(e) => set('departedNepalAt', e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Flight reference<input value={form.flightReference} onChange={(e) => set('flightReference', e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Arrived<input value={form.arrivedAt} placeholder="2026-12-01T10:00:00Z" onChange={(e) => set('arrivedAt', e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Joined company<input value={form.joinedCompanyAt} placeholder="2026-12-01T10:00:00Z" onChange={(e) => set('joinedCompanyAt', e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Notes<textarea rows={3} value={form.notes} onChange={(e) => set('notes', e.target.value)} className={controlClass} /></label>
+        {error && <p role="alert" className="body-6 text-danger sm:col-span-2">{error}</p>}
+        <div className="flex justify-end gap-2 sm:col-span-2">
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save deployment'}</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+type Allocation = { label: string; installmentId?: number; additionalChargeId?: number; amount: number };
+
+function PaymentDialog({ applicationId, currency, installments, charges, onClose, onSaved }: { applicationId: string; currency: string; installments: any[]; charges: any[]; onClose: () => void; onSaved: () => void }): JSX.Element {
+  const [amount, setAmount] = useState('');
+  const [method, setMethod] = useState('');
+  const [reference, setReference] = useState('');
+  const [receivedAt, setReceivedAt] = useState('');
+  const [receipt, setReceipt] = useState<File | null>(null);
+  const [target, setTarget] = useState('');
+  const [allocationAmount, setAllocationAmount] = useState('');
+  const [allocations, setAllocations] = useState<Allocation[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const allocated = allocations.reduce((total, item) => total + item.amount, 0);
+
+  function addAllocation() {
+    if (!target || !allocationAmount || Number(allocationAmount) <= 0) return;
+    const [kind, rawId] = target.split(':');
+    const item: Allocation = kind === 'i'
+      ? { label: installments.find((row) => row.id === Number(rawId))?.milestoneNameSnapshot || `Installment #${rawId}`, installmentId: Number(rawId), amount: Number(allocationAmount) }
+      : { label: charges.find((row) => row.id === Number(rawId))?.description || `Charge #${rawId}`, additionalChargeId: Number(rawId), amount: Number(allocationAmount) };
+    setAllocations((current) => [...current, item]);
+    setAllocationAmount('');
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    const value = Number(amount);
+    if (!value || value <= 0) {
+      setError('Enter an amount greater than zero.');
+      return;
+    }
+    if (!allocations.length || Math.abs(allocated - value) > 0.001) {
+      setError('Allocations must add up to the amount received.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const uploaded = receipt ? await uploadFile(receipt) : null;
+      await api('/finance/payments', {
+        method: 'POST',
+        body: {
+          applicationId: Number(applicationId),
+          amountReceived: value,
+          currency,
+          paymentMethod: method || undefined,
+          transactionReference: reference || undefined,
+          receivedAt: receivedAt || undefined,
+          receiptFileId: uploaded?.id ?? null,
+          allocations: allocations.map((item) => ({ installmentId: item.installmentId, additionalChargeId: item.additionalChargeId, amount: item.amount })),
+        },
+      });
+      onSaved();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog title="Record payment" onClose={onClose}>
+      <form onSubmit={(e) => void submit(e)} className="mt-4 flex flex-col gap-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="title-4 flex flex-col gap-1">Amount received<input required type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className={controlClass} /></label>
+          <label className="title-4 flex flex-col gap-1">Currency<input required value={currency} readOnly className={controlClass} /></label>
+          <label className="title-4 flex flex-col gap-1">Payment method<input value={method} onChange={(e) => setMethod(e.target.value)} className={controlClass} /></label>
+          <label className="title-4 flex flex-col gap-1">Transaction reference<input value={reference} onChange={(e) => setReference(e.target.value)} className={controlClass} /></label>
+          <label className="title-4 flex flex-col gap-1">Received at<input value={receivedAt} placeholder="2026-12-01T10:00:00Z" onChange={(e) => setReceivedAt(e.target.value)} className={controlClass} /></label>
+          <label className="title-4 flex flex-col gap-1">Receipt file<input type="file" onChange={(e) => setReceipt(e.target.files?.[0] ?? null)} className={controlClass} /></label>
+        </div>
+        <div className="rounded-xl border border-line p-3">
+          <p className="title-4">Allocations</p>
+          <div className="mt-3 flex flex-wrap items-end gap-2">
+            <label className="body-6 flex min-w-48 flex-1 flex-col gap-1">Target<select value={target} onChange={(e) => setTarget(e.target.value)} className={controlClass}><option value="">Select…</option>{installments.map((item: any) => <option key={`i-${item.id}`} value={`i:${item.id}`}>Installment · {item.milestoneNameSnapshot}</option>)}{charges.map((item: any) => <option key={`c-${item.id}`} value={`c:${item.id}`}>Charge · {item.description}</option>)}</select></label>
+            <label className="body-6 w-32 flex flex-col gap-1">Amount<input type="number" min="0.01" step="0.01" value={allocationAmount} onChange={(e) => setAllocationAmount(e.target.value)} className={controlClass} /></label>
+            <Button type="button" variant="secondary" onClick={addAllocation}>Add</Button>
+          </div>
+          {allocations.length > 0 && (
+            <ul className="mt-3 divide-y divide-line">
+              {allocations.map((item, index) => (
+                <li key={`${item.label}-${index}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span className="body-6">{item.label} · <Money amount={item.amount} currency={currency} /></span>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setAllocations((current) => current.filter((_, position) => position !== index))}>Remove</Button>
+                </li>
               ))}
-            </tr>
-          </thead>
-          <tbody>
-            {data.map((row: any) => (
-              <tr key={row.currency} className="border-t border-line">
-                <td className="body-6 p-3">{row.currency}</td>
-                <td className="body-6 p-3"><Money amount={row.agreedAmount} currency={row.currency} /></td>
-                <td className="body-6 p-3"><Money amount={row.collected} currency={row.currency} /></td>
-                <td className="body-6 p-3"><Money amount={row.outstanding} currency={row.currency} /></td>
-                <td className="body-6 p-3"><Money amount={row.refundsPaid} currency={row.currency} /></td>
-                <td className="body-6 p-3"><Money amount={row.retentionApproved} currency={row.currency} /></td>
-                <td className="body-6 p-3"><Money amount={row.settlementBalance} currency={row.currency} /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+            </ul>
+          )}
+          <p className="caption-5 mt-2 text-muted">Allocated <Money amount={allocated} currency={currency} /> of <Money amount={amount || 0} currency={currency} /></p>
+        </div>
+        {error && <p role="alert" className="body-6 text-danger">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Record payment'}</Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 
 export function FinancePage(): JSX.Element {
-  const { can } = useAuth();
-  const [tab, setTab] = useState('receipts');
-  if (!can('finance.receipt.read', 'finance.expense.read', 'finance.commission.manage', 'finance.settlement.prepare')) return <AccessDenied />;
+  const { can, isCeo } = useAuth();
+  const [tab, setTab] = useState('plans');
+  const overviewPath = isCeo ? '/finance/overview' : '';
+  const { data: overview, loading: overviewLoading, error: overviewError, reload: reloadOverview } = useApiData<any>(overviewPath);
+
+  if (!can('CEO', 'STAFF')) return <AccessDenied />;
+
   const tabs = [
-    { key: 'receipts', label: 'Receipts', perm: ['finance.receipt.read'] },
-    { key: 'expenses', label: 'Expenses', perm: ['finance.expense.read'] },
-    { key: 'commissions', label: 'Commissions', perm: ['finance.commission.manage', 'finance.commission.approve'] },
-    { key: 'settlements', label: 'Settlements', perm: ['finance.settlement.prepare'] },
-    { key: 'refunds', label: 'Refunds', perm: ['finance.settlement.prepare'] },
-    { key: 'installments', label: 'Installments', perm: ['finance.receipt.read'] },
-    { key: 'expense-categories', label: 'Expense categories', perm: ['catalogue.read'] },
-  ].filter((t) => can(...t.perm));
-  const active = tabs.find((t) => t.key === tab)?.key ?? tabs[0]?.key ?? '';
+    { key: 'plans', label: 'Payment plans' },
+    { key: 'stages', label: 'Plan stages' },
+    { key: 'application-plans', label: 'Application plans' },
+    { key: 'installments', label: 'Installments' },
+    { key: 'payments', label: 'Payments' },
+    { key: 'charges', label: 'Additional charges' },
+    { key: 'expense-categories', label: 'Expense categories' },
+    ...(isCeo ? [{ key: 'company-expenses', label: 'Company expenses' }, { key: 'settlements', label: 'Settlements' }, { key: 'refunds', label: 'Refunds' }, { key: 'commissions', label: 'Commissions' }, { key: 'overview', label: 'Overview' }] : []),
+  ];
+  const active = tabs.find((item) => item.key === tab) ?? tabs[0];
+
+  const overviewCurrencies = Array.from(new Set(['received', 'expenses', 'commissions', 'refunds'].flatMap((key) => Object.keys((overview as any)?.[key] ?? {})))).sort();
+
   return (
     <div>
-      <PageHeader title="Finance" hint="Receipts, expenses, commissions, settlements, and refunds." />
-      <Tabs tabs={tabs} value={active} onChange={setTab} />
-      <TabPanel label={tabs.find((t) => t.key === active)?.label ?? ''}>
-        {active === 'receipts' && (
-          <ListPage
+      <PageHeader title="Finance" hint="Payment plans, receipts, charges and, for CEO users, company costs and settlements." />
+      <Tabs tabs={tabs} value={active.key} onChange={setTab} />
+      <TabPanel label={active.label}>
+        {active.key === 'plans' && (
+          <ListPage<any>
             cfg={{
-              title: 'Receipts',
-              resource: 'candidate-payments',
+              title: 'Payment plan templates',
+              resource: 'payment-plan-templates',
               embedded: true,
               columns: [
-                { header: 'Application', cell: (r: any) => r.application?.code || 'None' },
-                { header: 'Amount', cell: (r: any) => <Money amount={r.amount} currency={r.currency} /> },
-                { header: 'Received', cell: (r: any) => String(r.receivedOn).slice(0, 10) },
-                { header: 'Method', cell: (r: any) => r.method },
-                { header: 'Receipt', cell: (r: any) => r.receiptNumber },
+                { header: 'Name', cell: (row: any) => row.name },
+                { header: 'Currency', cell: (row: any) => row.currency },
+                { header: 'Min', cell: (row: any) => <Money amount={row.minTotalAmount} currency={row.currency} /> },
+                { header: 'Max', cell: (row: any) => <Money amount={row.maxTotalAmount} currency={row.currency} /> },
+                { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
               ],
               primary: {
-                label: 'New receipt',
-                perm: ['finance.receipt.record'],
+                label: 'New template',
                 form: {
-                  title: 'New receipt',
-                  path: '/resource/candidate-payments',
+                  title: 'New payment plan template',
+                  path: '/resource/payment-plan-templates',
                   fields: [
-                    { name: 'applicationId', label: 'Application', required: true, optionsResource: { resource: 'applications', label: (r: any) => r.code } },
-                    { name: 'amount', label: 'Amount', type: 'number', required: true },
+                    { name: 'name', label: 'Name', required: true },
                     { name: 'currency', label: 'Currency', required: true },
-                    { name: 'receivedOn', label: 'Received on', type: 'date', required: true },
-                    { name: 'method', label: 'Method', required: true },
-                    { name: 'receiptNumber', label: 'Receipt number', required: true },
-                    { name: 'payerName', label: 'Payer name', required: true },
+                    { name: 'minTotalAmount', label: 'Minimum total', type: 'number' },
+                    { name: 'maxTotalAmount', label: 'Maximum total', type: 'number' },
+                    { name: 'status', label: 'Status', type: 'select', options: [{ value: 'DRAFT', label: 'DRAFT' }, { value: 'ACTIVE', label: 'ACTIVE' }] },
                   ],
                 },
               },
-              rowActions: [
-                { label: 'Reverse', kind: 'post', path: (r: any) => `/resource/candidate-payments/${r.id}/reverse`, reason: true, perm: ['finance.receipt.record'], confirmTitle: 'Reverse this receipt?' },
-              ],
-              empty: { title: 'No receipts yet.' },
+              rowActions: [{ label: 'Activate', kind: 'post', path: (row: any) => `/finance/payment-plan-templates/${row.id}/activate`, when: (row: any) => row.status !== 'ACTIVE', confirmTitle: 'Activate this template?' }],
+              empty: { title: 'No payment plan templates yet.' },
             }}
           />
         )}
-        {active === 'expenses' && (
-          <ListPage
+        {active.key === 'stages' && (
+          <ListPage<any>
             cfg={{
-              title: 'Expenses',
-              resource: 'expenses',
+              title: 'Payment plan stages',
+              resource: 'payment-plan-stages',
               embedded: true,
               columns: [
-                { header: 'Date', cell: (r: any) => String(r.expenseDate).slice(0, 10) },
-                { header: 'Category', cell: (r: any) => r.category?.name || 'None' },
-                { header: 'Payee', cell: (r: any) => r.payee },
-                { header: 'Amount', cell: (r: any) => <Money amount={r.amount} currency={r.currency} /> },
+                { header: 'Template', cell: (row: any) => `#${row.paymentPlanTemplateId}` },
+                { header: 'Sequence', cell: (row: any) => row.sequenceNumber },
+                { header: 'Milestone', cell: (row: any) => row.milestoneName },
+                { header: 'Trigger', cell: (row: any) => row.triggerEvent || '—' },
+                { header: 'Percentage', cell: (row: any) => `${row.percentage}%` },
               ],
               primary: {
-                label: 'New expense',
-                perm: ['finance.expense.record'],
+                label: 'Add stage',
                 form: {
-                  title: 'New expense',
-                  path: '/resource/expenses',
+                  title: 'Add payment plan stage',
+                  path: '/resource/payment-plan-stages',
                   fields: [
-                    { name: 'categoryId', label: 'Category', required: true, optionsResource: { resource: 'expense-categories', label: (r: any) => r.name } },
-                    { name: 'expenseDate', label: 'Expense date', type: 'date', required: true },
-                    { name: 'amount', label: 'Amount', type: 'number', required: true },
-                    { name: 'currency', label: 'Currency', required: true },
-                    { name: 'payee', label: 'Payee', required: true },
-                    { name: 'paymentMethod', label: 'Payment method', required: true },
-                    { name: 'description', label: 'Description', type: 'textarea', required: true },
+                    { name: 'paymentPlanTemplateId', label: 'Template', type: 'select', required: true, optionsResource: { resource: 'payment-plan-templates', label: (row: any) => row.name } },
+                    { name: 'sequenceNumber', label: 'Sequence', type: 'number', required: true },
+                    { name: 'milestoneName', label: 'Milestone', required: true },
+                    { name: 'triggerEvent', label: 'Trigger event' },
+                    { name: 'percentage', label: 'Percentage', type: 'number', required: true },
                   ],
                 },
               },
-              rowActions: [
-                { label: 'Reverse', kind: 'post', path: (r: any) => `/resource/expenses/${r.id}/reverse`, reason: true, perm: ['finance.expense.record'], confirmTitle: 'Reverse this expense?' },
-              ],
-              empty: { title: 'No expenses yet.' },
+              empty: { title: 'No plan stages yet.' },
             }}
           />
         )}
-        {active === 'commissions' && (
-          <ListPage
+        {active.key === 'application-plans' && (
+          <ListPage<any>
             cfg={{
-              title: 'Commissions',
-              resource: 'commissions',
+              title: 'Application payment plans',
+              resource: 'application-payment-plans',
               embedded: true,
               columns: [
-                { header: 'Application', cell: (r: any) => r.application?.code || 'None' },
-                { header: 'Partner', cell: (r: any) => r.partner?.name || 'None' },
-                { header: 'Amount', cell: (r: any) => <Money amount={r.agreedAmount} currency={r.currency} /> },
-                { header: 'Status', cell: (r: any) => <StatusBadge value={r.approvalStatus} /> },
+                { header: 'Application', cell: (row: any) => `#${row.applicationId}` },
+                { header: 'Template', cell: (row: any) => `#${row.paymentPlanTemplateId}` },
+                { header: 'Agreed', cell: (row: any) => <Money amount={row.agreedAmountSnapshot} currency={row.currency} /> },
+                { header: 'Created', cell: (row: any) => dateTime(row.createdAt) },
               ],
-              empty: { title: 'No commissions yet.' },
+              rowTo: (row: any) => `/applications/${row.applicationId}`,
+              empty: { title: 'No application payment plans yet.' },
             }}
           />
         )}
-        {active === 'settlements' && (
-          <ListPage
-            cfg={{
-              title: 'Settlements',
-              resource: 'settlements',
-              embedded: true,
-              columns: [
-                { header: 'Application', cell: (r: any) => r.application?.code || 'None' },
-                { header: 'Revision', cell: (r: any) => r.revisionNo },
-                { header: 'Status', cell: (r: any) => <StatusBadge value={r.status} /> },
-                { header: 'Refund due', cell: (r: any) => <Money amount={r.refundDue} currency={r.currency} /> },
-              ],
-              empty: { title: 'No settlements yet.' },
-            }}
-          />
-        )}
-        {active === 'refunds' && (
-          <ListPage
-            cfg={{
-              title: 'Refunds',
-              resource: 'refunds',
-              embedded: true,
-              columns: [
-                { header: 'Settlement', cell: (r: any) => r.settlement ? `#${r.settlement.revisionNo}` : 'None' },
-                { header: 'Amount', cell: (r: any) => <Money amount={r.amount} currency={r.currency} /> },
-                { header: 'Paid on', cell: (r: any) => String(r.paidOn).slice(0, 10) },
-                { header: 'Method', cell: (r: any) => r.method },
-              ],
-              rowActions: [
-                { label: 'Reverse', kind: 'post', path: (r: any) => `/resource/refunds/${r.id}/reverse`, reason: true, perm: ['finance.settlement.prepare'], confirmTitle: 'Reverse this refund?' },
-              ],
-              empty: { title: 'No refunds yet.' },
-            }}
-          />
-        )}
-        {active === 'installments' && (
-          <ListPage
+        {active.key === 'installments' && (
+          <ListPage<any>
             cfg={{
               title: 'Installments',
               resource: 'installments',
               embedded: true,
               columns: [
-                { header: 'Application', cell: (r: any) => r.application?.code || 'None' },
-                { header: 'Seq', cell: (r: any) => r.seq },
-                { header: 'Label', cell: (r: any) => r.label },
-                { header: 'Expected', cell: (r: any) => <Money amount={r.expectedAmount} currency={r.application?.currency ?? 'NPR'} /> },
+                { header: 'Plan', cell: (row: any) => `#${row.applicationPaymentPlanId}` },
+                { header: 'Seq', cell: (row: any) => row.sequenceNumber },
+                { header: 'Milestone', cell: (row: any) => row.milestoneNameSnapshot },
+                { header: 'Trigger', cell: (row: any) => row.triggerEventSnapshot || '—' },
+                { header: 'Amount', cell: (row: any) => <Money amount={row.amountDue} currency={row.currency ?? 'NPR'} /> },
+                { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
               ],
+              rowActions: [{ label: 'Trigger', kind: 'post', path: (row: any) => `/finance/installments/${row.id}/trigger`, when: (row: any) => !row.triggeredAt, form: (row: any) => ({ title: `Trigger · ${row.milestoneNameSnapshot}`, path: `/finance/installments/${row.id}/trigger`, fields: [{ name: 'dueDate', label: 'Due date', type: 'date' }, { name: 'note', label: 'Note' }] }) }],
               empty: { title: 'No installments yet.' },
             }}
           />
         )}
-        {active === 'expense-categories' && (
-          <ListPage
+        {active.key === 'payments' && (
+          <ListPage<any>
+            cfg={{
+              title: 'Payments',
+              resource: 'candidate-payments',
+              embedded: true,
+              columns: [
+                { header: 'Application', cell: (row: any) => `#${row.applicationId}` },
+                { header: 'Received', cell: (row: any) => dateTime(row.receivedAt) },
+                { header: 'Amount', cell: (row: any) => <Money amount={row.amountReceived} currency={row.currency} /> },
+                { header: 'Method', cell: (row: any) => row.paymentMethod || '—' },
+                { header: 'Reference', cell: (row: any) => row.transactionReference || '—' },
+              ],
+              rowTo: (row: any) => `/applications/${row.applicationId}`,
+              empty: { title: 'No payments yet.' },
+            }}
+          />
+        )}
+        {active.key === 'charges' && (
+          <ListPage<any>
+            cfg={{
+              title: 'Additional charges',
+              resource: 'additional-charges',
+              embedded: true,
+              columns: [
+                { header: 'Application', cell: (row: any) => `#${row.applicationId}` },
+                { header: 'Description', cell: (row: any) => row.description },
+                { header: 'Amount', cell: (row: any) => <Money amount={row.amount} currency={row.currency} /> },
+                { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
+              ],
+              primary: {
+                label: 'Add charge',
+                form: {
+                  title: 'Add additional charge',
+                  path: '/finance/additional-charges',
+                  fields: [
+                    { name: 'applicationId', label: 'Application', type: 'select', required: true, optionsResource: { resource: 'applications', label: (row: any) => row.applicationCode } },
+                    ...(isCeo ? [{ name: 'companyExpenseId', label: 'Company expense', type: 'select' as const, optionsResource: { resource: 'company-expenses', label: (row: any) => `${row.description} · ${row.amount} ${row.currency}` } }] : []),
+                    { name: 'description', label: 'Description', required: true },
+                    { name: 'amount', label: 'Amount', type: 'number', required: true },
+                    { name: 'currency', label: 'Currency', required: true },
+                  ],
+                },
+              },
+              empty: { title: 'No additional charges yet.' },
+            }}
+          />
+        )}
+        {active.key === 'expense-categories' && (
+          <ListPage<any>
             cfg={{
               title: 'Expense categories',
               resource: 'expense-categories',
               embedded: true,
               columns: [
-                { header: 'Name', cell: (r: any) => r.name },
-                { header: 'Parent', cell: (r: any) => r.parent?.name || 'None' },
-                { header: 'Active', cell: (r: any) => r.active ? 'Yes' : 'No' },
+                { header: 'Name', cell: (row: any) => row.name },
+                { header: 'Scope', cell: (row: any) => <StatusBadge value={row.scope} /> },
+                { header: 'Parent', cell: (row: any) => row.parentCategoryId ? `#${row.parentCategoryId}` : '—' },
+                { header: 'Active', cell: (row: any) => row.active ? 'Yes' : 'No' },
               ],
+              primary: isCeo ? {
+                label: 'New category',
+                form: {
+                  title: 'New expense category',
+                  path: '/resource/expense-categories',
+                  fields: [
+                    { name: 'name', label: 'Name', required: true },
+                    { name: 'scope', label: 'Scope', type: 'select', required: true, options: [{ value: 'COMPANY', label: 'COMPANY' }, { value: 'APPLICATION', label: 'APPLICATION' }, { value: 'BOTH', label: 'BOTH' }] },
+                    { name: 'parentCategoryId', label: 'Parent category', type: 'select', optionsResource: { resource: 'expense-categories', label: (row: any) => row.name } },
+                    { name: 'description', label: 'Description', type: 'textarea' },
+                    { name: 'active', label: 'Active', type: 'boolean' },
+                  ],
+                },
+              } : undefined,
               empty: { title: 'No expense categories yet.' },
             }}
           />
+        )}
+        {isCeo && active.key === 'company-expenses' && (
+          <ListPage<any>
+            cfg={{
+              title: 'Company expenses',
+              resource: 'company-expenses',
+              embedded: true,
+              columns: [
+                { header: 'Date', cell: (row: any) => dateOnly(row.expenseDate) },
+                { header: 'Application', cell: (row: any) => row.applicationId ? `#${row.applicationId}` : '—' },
+                { header: 'Description', cell: (row: any) => row.description },
+                { header: 'Payee', cell: (row: any) => row.payee || '—' },
+                { header: 'Amount', cell: (row: any) => <Money amount={row.amount} currency={row.currency} /> },
+                { header: 'Payment', cell: (row: any) => <StatusBadge value={row.paymentStatus} /> },
+              ],
+              primary: {
+                label: 'Record expense',
+                form: {
+                  title: 'Record company expense',
+                  path: '/finance/company-expenses',
+                  fields: [
+                    { name: 'applicationId', label: 'Application', type: 'select', optionsResource: { resource: 'applications', label: (row: any) => row.applicationCode } },
+                    { name: 'expenseCategoryId', label: 'Category', type: 'select', required: true, optionsResource: { resource: 'expense-categories', label: (row: any) => row.name } },
+                    { name: 'description', label: 'Description', required: true },
+                    { name: 'payee', label: 'Payee' },
+                    { name: 'amount', label: 'Amount', type: 'number', required: true },
+                    { name: 'currency', label: 'Currency', required: true },
+                    { name: 'expenseDate', label: 'Expense date', type: 'date', required: true },
+                    { name: 'expenseFrequency', label: 'Frequency' },
+                    { name: 'paymentStatus', label: 'Payment status', required: true },
+                    { name: 'paidAt', label: 'Paid on', type: 'date' },
+                    { name: 'paymentMethod', label: 'Payment method' },
+                    { name: 'reference', label: 'Reference' },
+                  ],
+                },
+              },
+              rowActions: [{ label: 'Open application', kind: 'navigate', to: (row: any) => `/applications/${row.applicationId}`, when: (row: any) => Boolean(row.applicationId) }],
+              empty: { title: 'No company expenses yet.' },
+            }}
+          />
+        )}
+        {isCeo && active.key === 'settlements' && (
+          <ListPage<any>
+            cfg={{
+              title: 'Settlements',
+              resource: 'settlements',
+              embedded: true,
+              columns: [
+                { header: 'Application', cell: (row: any) => `#${row.applicationId}` },
+                { header: 'Reason', cell: (row: any) => row.reason },
+                { header: 'Deductions', cell: (row: any) => <Money amount={row.totalDeductions} currency={row.currency} /> },
+                { header: 'Refund due', cell: (row: any) => <Money amount={row.refundDue} currency={row.currency} /> },
+                { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
+              ],
+              rowActions: [{ label: 'Approve', kind: 'post', path: (row: any) => `/finance/settlements/${row.id}/approve`, when: (row: any) => row.status !== 'APPROVED', confirmTitle: 'Approve this settlement?' }],
+              rowTo: (row: any) => `/applications/${row.applicationId}`,
+              empty: { title: 'No settlements yet.' },
+            }}
+          />
+        )}
+        {isCeo && active.key === 'refunds' && (
+          <ListPage<any>
+            cfg={{
+              title: 'Refunds',
+              resource: 'refund-payments',
+              embedded: true,
+              columns: [
+                { header: 'Settlement', cell: (row: any) => `#${row.settlementId}` },
+                { header: 'Refunded', cell: (row: any) => dateTime(row.refundedAt) },
+                { header: 'Amount', cell: (row: any) => <Money amount={row.amountRefunded} currency={row.currency} /> },
+                { header: 'Method', cell: (row: any) => row.paymentMethod || '—' },
+                { header: 'Reference', cell: (row: any) => row.transactionReference || '—' },
+              ],
+              primary: {
+                label: 'Record refund',
+                form: {
+                  title: 'Record refund',
+                  path: '/finance/refund-payments',
+                  fields: [
+                    { name: 'settlementId', label: 'Settlement', type: 'select', required: true, optionsResource: { resource: 'settlements', label: (row: any) => `#${row.id} · ${row.reason}` } },
+                    { name: 'amountRefunded', label: 'Amount', type: 'number', required: true },
+                    { name: 'currency', label: 'Currency', required: true },
+                    { name: 'paymentMethod', label: 'Payment method' },
+                    { name: 'transactionReference', label: 'Transaction reference' },
+                    { name: 'refundedAt', label: 'Refunded at', placeholder: '2026-12-01T10:00:00Z' },
+                  ],
+                },
+              },
+              empty: { title: 'No refunds yet.' },
+            }}
+          />
+        )}
+        {isCeo && active.key === 'commissions' && (
+          <ListPage<any>
+            cfg={{
+              title: 'Partner commissions',
+              resource: 'partner-commissions',
+              embedded: true,
+              columns: [
+                { header: 'Application', cell: (row: any) => `#${row.applicationId}` },
+                { header: 'Partner', cell: (row: any) => `#${row.referralPartnerId}` },
+                { header: 'Agreed', cell: (row: any) => <Money amount={row.agreedAmount} currency={row.currency} /> },
+                { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
+              ],
+              primary: {
+                label: 'Set commission',
+                form: {
+                  title: 'Set commission',
+                  path: '/finance/commissions',
+                  fields: [
+                    { name: 'applicationId', label: 'Application', type: 'select', required: true, optionsResource: { resource: 'applications', label: (row: any) => row.applicationCode } },
+                    { name: 'referralPartnerId', label: 'Partner', type: 'select', required: true, optionsResource: { resource: 'referral-partners', label: (row: any) => row.name } },
+                    { name: 'agreedAmount', label: 'Agreed amount', type: 'number', required: true },
+                    { name: 'currency', label: 'Currency', required: true },
+                    { name: 'notes', label: 'Notes', type: 'textarea' },
+                  ],
+                },
+              },
+              rowActions: [{ label: 'Record payment', kind: 'post', path: (row: any) => `/finance/commissions/${row.id}/payments`, form: (row: any) => ({ title: 'Record commission payment', path: `/finance/commissions/${row.id}/payments`, fields: [{ name: 'amountPaid', label: 'Amount', type: 'number', required: true }, { name: 'currency', label: 'Currency', required: true }, { name: 'paymentMethod', label: 'Payment method' }, { name: 'transactionReference', label: 'Transaction reference' }, { name: 'paidAt', label: 'Paid at', placeholder: '2026-12-01T10:00:00Z' }], submitLabel: 'Record' }) }],
+              rowTo: (row: any) => `/applications/${row.applicationId}`,
+              empty: { title: 'No commissions yet.' },
+            }}
+          />
+        )}
+        {isCeo && active.key === 'overview' && (
+          overviewLoading ? <SkeletonRows rows={4} /> : overviewError ? <ErrorState message={overviewError} retry={reloadOverview} /> : overviewCurrencies.length ? (
+            <div className="space-y-4">
+              <DataTable headers={['Currency', 'Received', 'Expenses', 'Commissions agreed', 'Refunds']}>
+                {overviewCurrencies.map((currency) => (
+                  <tr key={currency} className="border-t border-line">
+                    <td className="body-6 p-3">{currency}</td>
+                    <td className="body-6 p-3"><Money amount={overview?.received?.[currency]} currency={currency} /></td>
+                    <td className="body-6 p-3"><Money amount={overview?.expenses?.[currency]} currency={currency} /></td>
+                    <td className="body-6 p-3"><Money amount={overview?.commissions?.[currency]} currency={currency} /></td>
+                    <td className="body-6 p-3"><Money amount={overview?.refunds?.[currency]} currency={currency} /></td>
+                  </tr>
+                ))}
+              </DataTable>
+              <p className="body-6 text-muted">Settlements recorded: {overview?.settlements ?? 0}</p>
+            </div>
+          ) : <EmptyState title="No finance activity yet." />
         )}
       </TabPanel>
     </div>
   );
 }
 
-export function ApprovalsPage(): JSX.Element {
-  const { can } = useAuth();
-  if (!can('application.read', 'catalogue.approve', 'finance.settlement.approve', 'finance.commission.approve')) return <AccessDenied />;
-  return (
-    <ListPage
-      cfg={{
-        title: 'Approvals',
-        hint: 'Review pending approval requests.',
-        resource: 'approval-actions',
-        fixed: { decision: 'PENDING' },
-        columns: [
-          { header: 'Entity type', cell: (r: any) => r.entityType },
-          { header: 'Entity', cell: (r: any) => r.entityId },
-          { header: 'Requested', cell: (r: any) => String(r.requestedAt).slice(0, 10) },
-          { header: 'Action', cell: (r: any) => r.action },
-        ],
-        rowActions: [
-          { label: 'Approve', kind: 'post', path: (r: any) => `/resource/approval-actions/${r.id}/decision`, body: () => ({ decision: 'APPROVED' }), reason: true, perm: ['finance.settlement.approve', 'finance.commission.approve', 'catalogue.approve'], confirmTitle: 'Approve this request?' },
-          { label: 'Reject', kind: 'post', path: (r: any) => `/resource/approval-actions/${r.id}/decision`, body: () => ({ decision: 'REJECTED' }), reason: true, perm: ['finance.settlement.approve', 'finance.commission.approve', 'catalogue.approve'], confirmTitle: 'Reject this request?' },
-        ],
-        empty: { title: 'No approvals are waiting.' },
-      }}
-    />
-  );
-}
-
 export function UsersPage(): JSX.Element {
-  const { can } = useAuth();
-  if (!can('admin.users.manage')) return <AccessDenied />;
+  const { isCeo } = useAuth();
+  const { data, loading, error, reload } = useApiData<any[]>(isCeo ? '/admin/users' : '');
+  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<any | null>(null);
+
+  if (!isCeo) return <AccessDenied />;
+  const roleOptions = ROLES.map((value) => ({ value, label: value }));
+  const statusOptions = USER_STATUSES.map((value) => ({ value, label: value }));
+
   return (
-    <ListPage
-      cfg={{
-        title: 'Users',
-        hint: 'Manage user accounts and access.',
-        resource: 'users',
-        columns: [
-          { header: 'Name', cell: (r: any) => r.fullName },
-          { header: 'Email', cell: (r: any) => r.email },
-          { header: 'Status', cell: (r: any) => <StatusBadge value={r.status} /> },
-          { header: 'Last sign in', cell: (r: any) => r.lastLoginAt ? String(r.lastLoginAt).slice(0, 10) : 'None' },
-        ],
-        primary: {
-          label: 'New user',
-          perm: ['admin.users.manage'],
-          form: {
-            title: 'New user',
-            path: '/resource/users',
-            fields: [
-              { name: 'email', label: 'Email', required: true },
-              { name: 'fullName', label: 'Full name', required: true },
-              { name: 'password', label: 'Password', type: 'password', required: true },
-              { name: 'status', label: 'Status', type: 'select', required: true, options: ['ACTIVE', 'DISABLED'].map((v) => ({ value: v, label: v })) },
-              { name: 'roles', label: 'Roles', placeholder: 'Comma separated role codes', help: 'Example: CEO, TECH_ADMIN' },
-            ],
-          },
-        },
-        empty: { title: 'No user accounts yet.' },
-      }}
-    />
+    <div>
+      <PageHeader title="Users" hint="Manage CEO and STAFF accounts and their status." actions={<Button onClick={() => setCreating(true)}>New user</Button>} />
+      {loading ? <SkeletonRows rows={4} /> : error ? <ErrorState message={error} retry={reload} /> : (data ?? []).length === 0 ? <EmptyState title="No user accounts yet." /> : (
+        <DataTable headers={['Name', 'Email', 'Role', 'Status', 'Last sign in', 'Actions']}>
+          {(data ?? []).map((user: any) => (
+            <tr key={user.id} className="border-t border-line">
+              <td className="body-6 p-3">{user.fullName}</td>
+              <td className="body-6 p-3">{user.email}</td>
+              <td className="body-6 p-3"><StatusBadge value={user.role} /></td>
+              <td className="body-6 p-3"><StatusBadge value={user.status === 'DISABLED' ? 'INACTIVE' : user.status} /></td>
+              <td className="body-6 p-3">{dateTime(user.lastLoginAt)}</td>
+              <td className="body-6 p-3"><Button size="sm" variant="secondary" onClick={() => setEditing(user)}>Edit</Button></td>
+            </tr>
+          ))}
+        </DataTable>
+      )}
+      <ApiFormDialog
+        open={creating}
+        form={{
+          title: 'New user',
+          path: '/admin/users',
+          fields: [
+            { name: 'email', label: 'Email', required: true },
+            { name: 'fullName', label: 'Full name', required: true },
+            { name: 'password', label: 'Password', type: 'password', required: true, help: 'At least 12 characters.' },
+            { name: 'role', label: 'Role', type: 'select', required: true, options: roleOptions },
+            { name: 'status', label: 'Status', type: 'select', required: true, options: statusOptions },
+          ],
+          transform: (body) => ({ ...body, ...(body.status === 'INACTIVE' ? { status: 'DISABLED' } : {}) }),
+        }}
+        initial={{ role: 'STAFF', status: 'ACTIVE' }}
+        onClose={() => setCreating(false)}
+        onSaved={reload}
+      />
+      <ApiFormDialog
+        open={!!editing}
+        form={{
+          title: 'Edit user',
+          path: `/admin/users/${editing?.id ?? ''}`,
+          method: 'PATCH',
+          fields: [
+            { name: 'fullName', label: 'Full name', required: true },
+            { name: 'role', label: 'Role', type: 'select', required: true, options: roleOptions },
+            { name: 'status', label: 'Status', type: 'select', required: true, options: statusOptions },
+            { name: 'password', label: 'New password', type: 'password', help: 'Leave blank to keep the current password.' },
+          ],
+          transform: (body) => ({ ...body, ...(body.status === 'INACTIVE' ? { status: 'DISABLED' } : {}) }),
+        }}
+        initial={editing ? { ...editing, status: editing.status === 'DISABLED' ? 'INACTIVE' : editing.status } : null}
+        onClose={() => setEditing(null)}
+        onSaved={() => { setEditing(null); reload(); }}
+      />
+    </div>
   );
 }
 
 export function AuditPage(): JSX.Element {
-  const { can } = useAuth();
-  if (!can('audit.read')) return <AccessDenied />;
+  const { isCeo } = useAuth();
+  if (!isCeo) return <AccessDenied />;
   return (
-    <ListPage
+    <ListPage<any>
       cfg={{
         title: 'Audit log',
         hint: 'Recorded system activity.',
         resource: 'audit-logs',
         columns: [
-          { header: 'When', cell: (r: any) => r.at ? String(r.at).replace('T', ' ').slice(0, 16) : 'None' },
-          { header: 'Actor', cell: (r: any) => r.actorUserId || 'None' },
-          { header: 'Action', cell: (r: any) => r.action },
-          { header: 'Entity', cell: (r: any) => r.entityType || 'None' },
+          { header: 'When', cell: (row: any) => dateTime(row.occurredAt) },
+          { header: 'Actor', cell: (row: any) => row.userId ? `#${row.userId}` : '—' },
+          { header: 'Action', cell: (row: any) => row.action },
+          { header: 'Entity', cell: (row: any) => row.entityType ? `${row.entityType}${row.entityId ? ` #${row.entityId}` : ''}` : '—' },
         ],
         empty: { title: 'No audit events yet.' },
       }}

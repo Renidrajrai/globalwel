@@ -1,19 +1,14 @@
 import {
-  FileText, ListChecks, ShieldCheck, Users, UsersThree, Wallet,
+  FileText, ShieldCheck, Users, UsersThree, Wallet,
 } from '@phosphor-icons/react';
 import type { Icon } from '@phosphor-icons/react';
+import type { Role } from '../lib/api';
 
 export const APP_NAME = import.meta.env.VITE_APP_NAME ?? 'Global Welfare HR Solution';
 
-export const ROLE_LABELS: Record<string, string> = {
+export const ROLE_LABELS: Record<Role, string> = {
   CEO: 'CEO',
-  CEO_ADMIN: 'CEO administration',
-  FINANCE_MANAGER: 'Finance manager',
-  FINANCE_OFFICER: 'Finance officer',
-  RECRUITMENT_OFFICER: 'Recruitment officer',
-  PROCESSING_OFFICER: 'Processing officer',
-  DATA_ENTRY: 'Data entry officer',
-  TECH_ADMIN: 'Technical administrator',
+  STAFF: 'Staff',
 };
 
 export type ModuleDef = {
@@ -21,17 +16,17 @@ export type ModuleDef = {
   title: string;
   description: string;
   icon: Icon;
-  anyOf: string[];
+  anyOf: Role[];
   path?: string;
 };
 
 export const MODULES: ModuleDef[] = [
-  { key: 'agencies', title: 'Agencies', description: 'Manage overseas agencies and Refer sources separately.', icon: UsersThree, anyOf: ['catalogue.read', 'catalogue.manage'], path: '/agencies' },
-  { key: 'demands', title: 'Demands', description: 'Manage foreign recruitment demands, positions and selection progress.', icon: Wallet, anyOf: ['catalogue.read', 'catalogue.manage'], path: '/demands' },
-  { key: 'candidates', title: 'Applicants', description: 'Register people and track their recruitment history.', icon: Users, anyOf: ['candidate.read', 'candidate.create'], path: '/candidates' },
-  { key: 'applications', title: 'Applications', description: 'Track each candidate application by position.', icon: FileText, anyOf: ['application.read'], path: '/applications' },
-  { key: 'finance', title: 'Finance', description: 'Receipts, expenses, commissions, settlements, and refunds.', icon: Wallet, anyOf: ['finance.receipt.read', 'finance.expense.read', 'finance.commission.manage', 'finance.settlement.prepare'], path: '/finance' },
-  { key: 'approvals', title: 'Approvals', description: 'Review pending approval requests.', icon: ListChecks, anyOf: ['application.read', 'catalogue.approve', 'finance.settlement.approve', 'finance.commission.approve', 'application.source_change_approve'], path: '/approvals' },
-  { key: 'users', title: 'Users', description: 'Manage user accounts and roles.', icon: UsersThree, anyOf: ['admin.users.manage'], path: '/users' },
-  { key: 'audit', title: 'Audit log', description: 'Review recorded system activity.', icon: ShieldCheck, anyOf: ['audit.read'], path: '/audit' },
+  { key: 'agencies', title: 'Agencies', description: 'Manage overseas agencies and agency-company links.', icon: UsersThree, anyOf: ['CEO', 'STAFF'], path: '/agencies' },
+  { key: 'companies', title: 'Companies', description: 'Manage overseas companies and link history.', icon: UsersThree, anyOf: ['CEO', 'STAFF'], path: '/companies' },
+  { key: 'demands', title: 'Demands', description: 'Manage demands, job postings, and price versions.', icon: Wallet, anyOf: ['CEO', 'STAFF'], path: '/demands' },
+  { key: 'candidates', title: 'Applicants', description: 'Register applicants and manage passport records.', icon: Users, anyOf: ['CEO', 'STAFF'], path: '/candidates' },
+  { key: 'applications', title: 'Applications', description: 'Track preferences, placement, documents, and interviews.', icon: FileText, anyOf: ['CEO', 'STAFF'], path: '/applications' },
+  { key: 'finance', title: 'Finance', description: 'Receipts, installments, charges, expenses, settlements, and commissions.', icon: Wallet, anyOf: ['CEO', 'STAFF'], path: '/finance' },
+  { key: 'users', title: 'Users', description: 'Manage CEO and staff accounts.', icon: UsersThree, anyOf: ['CEO'], path: '/users' },
+  { key: 'audit', title: 'Audit log', description: 'Review recorded system activity.', icon: ShieldCheck, anyOf: ['CEO'], path: '/audit' },
 ];

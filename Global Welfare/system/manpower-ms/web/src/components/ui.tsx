@@ -295,6 +295,7 @@ export function FormDialog({
   const [values, setValues] = useState<Record<string, string | boolean>>({});
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const formKey = form ? [form.path, form.method ?? 'POST', form.title, form.fields.map((f) => f.name).join(',')].join('|') : '';
   const seedKey = JSON.stringify(initial ?? null);
@@ -308,6 +309,7 @@ export function FormDialog({
     setValues(next);
     setReason('');
     setError(null);
+    setFieldErrors({});
   }, [formKey, seedKey]);
 
   async function submit(e: FormEvent) {
@@ -315,6 +317,7 @@ export function FormDialog({
     if (!form) return;
     setBusy(true);
     setError(null);
+    setFieldErrors({});
     const body: Record<string, unknown> = {};
     for (const field of form.fields) {
       const value = values[field.name];
@@ -329,6 +332,7 @@ export function FormDialog({
       onSaved?.();
     } catch (err) {
       setError(errorText(err));
+      setFieldErrors(err instanceof ApiError ? err.fields ?? {} : {});
     } finally {
       setBusy(false);
     }
@@ -356,15 +360,22 @@ export function FormDialog({
               required
               minLength={3}
               value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              className={controlClass}
-            />
-          </div>
-        )}
+            onChange={(e) => setReason(e.target.value)}
+            className={controlClass}
+          />
+        </div>
+      )}
         {error && (
           <p role="alert" className="body-6 text-danger">
             {error}
           </p>
+        )}
+        {Object.entries(fieldErrors).length > 0 && (
+          <ul className="body-6 list-disc space-y-1 pl-5 text-danger">
+            {Object.entries(fieldErrors).map(([name, message]) => (
+              <li key={name}>{message}</li>
+            ))}
+          </ul>
         )}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>

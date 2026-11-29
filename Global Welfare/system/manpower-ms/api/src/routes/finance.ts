@@ -6,6 +6,7 @@ import { requireCeo, requireRole } from '../auth/middleware';
 import { HttpError } from '../lib/http';
 import { A, actorId, h, idOf, parse, serialize } from '../lib/routeKit';
 import { isRealDate, toDateOnly } from '../lib/dates';
+import { passportHmac, normalizePassport, looksLikePassport, decryptPassport } from '../lib/passport';
 
 export const financeRouter = Router();
 const int = z.coerce.number().int().positive();
@@ -392,12 +393,65 @@ financeRouter.get('/overview', requireCeo, h(async (_req, res) => {
 
 export const analyticsRouter = Router();
 analyticsRouter.get('/summary', requireRole('CEO', 'STAFF'), h(async (_req, res) => {
-  const [candidates, applications, activeApplications, activeDemands, expenses] = await Promise.all([
+  const [candidates, applications, activeApplications, activeDemands, successfulPlacements] = await Promise.all([
     prisma.candidate.count(),
     prisma.application.count(),
     prisma.application.count({ where: { status: 'ACTIVE' } }),
     prisma.demand.count({ where: { status: 'ACTIVE' } }),
-    prisma.companyExpense.count(),
+    prisma.application.count({ where: { deployment: { is: { joinedCompanyAt: { not: null } } } } }),
   ]);
-  res.json({ data: { candidates, applications, activeApplications, activeDemands, expenses } });
+  const expenses = _req.auth?.user.role === 'CEO' ? await prisma.companyExpense.count() : undefined;
+  res.json({ data: { candidates, applications, activeApplications, activeDemands, successfulPlacements, ...(expenses === undefined ? {} : { expenses }) } });
+}));
+
+analyticsRouter.get('/applications', requireRole('CEO', 'STAFF'), h(async (req, res) => {
+  const raw = typeof req.query.q === 'string' ? req.query.q.trim().replace(/\s+/g, ' ') : '';
+  if (raw.length < 2) return res.json({ data: [] });
+  const terms = raw.split(' ').slice(0, 5);
+  const candidateName: Prisma.CandidateWhereInput[] = terms.map((term) => ({ OR: [
+    { firstName: { contains: term, mode: 'insensitive' } },
+    { lastName: { contains: term, mode: 'insensitive' } },
+  ] }));
+  const or: Prisma.ApplicationWhereInput[] = [
+    { applicationCode: { contains: raw, mode: 'insensitive' } },
+    { candidate: { AND: candidateName } },
+    { selectedJobPosting: { demand: { link: { agency: { name: { contains: raw, mode: 'insensitive' } } } } } },
+    { selectedJobPosting: { demand: { link: { company: { name: { contains: raw, mode: 'insensitive' } } } } } },
+    { preferences: { some: { jobPosting: { demand: { link: { agency: { name: { contains: raw, mode: 'insensitive' } } } } } } } },
+    { preferences: { some: { jobPosting: { demand: { link: { company: { name: { contains: raw, mode: 'insensitive' } } } } } } } },
+  ];
+  if (looksLikePassport(raw)) {
+    const issuingCountries = await prisma.country.findMany({ select: { iso2: true } });
+    const hashes = issuingCountries.map(({ iso2 }) => passportHmac(normalizePassport(raw), iso2));
+    or.push({ candidate: { passports: { some: { passportLookupHash: { in: hashes } } } } });
+  }
+  const rows = await prisma.application.findMany({
+    where: { OR: or }, orderBy: { appliedAt: 'desc' }, take: 25,
+    include: {
+      candidate: { include: { passports: { where: { isCurrent: true }, take: 1 } } },
+      usedPassport: true,
+      selectedJobPosting: { include: { demand: { include: { link: { include: { agency: true, company: true } } } } } },
+      preferences: { orderBy: { preferenceOrder: 'asc' }, take: 20, include: { jobPosting: { include: { demand: { include: { link: { include: { agency: true, company: true } } } } } } } },
+    },
+  });
+  res.json({ data: rows.map((app) => {
+    const preferredLink = app.preferences.map((preference) => preference.jobPosting.demand.link)
+      .find((link) => `${link.agency.name} ${link.company.name}`.toLowerCase().includes(raw.toLowerCase()));
+    const link = app.selectedJobPosting?.demand.link ?? preferredLink ?? app.preferences[0]?.jobPosting.demand.link;
+    return {
+      applicationId: app.id, applicationCode: app.applicationCode, status: app.status,
+      candidateId: app.candidateId, candidateName: `${app.candidate.firstName} ${app.candidate.lastName}`.trim(),
+      passportNumber: app.usedPassport ? decryptPassport(app.usedPassport.passportNumberCipher) : app.candidate.passports[0] ? decryptPassport(app.candidate.passports[0].passportNumberCipher) : null,
+      agencyName: link?.agency.name ?? null,
+      companyName: link?.company.name ?? null,
+    };
+  }) });
+}));
+
+analyticsRouter.get('/application-performance', requireRole('CEO', 'STAFF'), h(async (_req, res) => {
+  const [trend, status] = await Promise.all([
+    prisma.$queryRaw<{ month: Date; count: bigint }[]>`WITH months AS (SELECT generate_series(date_trunc('month', now()) - interval '11 months', date_trunc('month', now()), interval '1 month') AS month) SELECT months.month::date AS month, count(application.id)::bigint AS count FROM months LEFT JOIN application ON date_trunc('month', application.applied_at) = months.month GROUP BY months.month ORDER BY months.month`,
+    prisma.application.groupBy({ by: ['status'], _count: { _all: true }, orderBy: { status: 'asc' } }),
+  ]);
+  res.json({ data: { trend: trend.map((row) => ({ month: row.month, count: Number(row.count) })), statuses: status.map((row) => ({ status: row.status, count: row._count._all })) } });
 }));

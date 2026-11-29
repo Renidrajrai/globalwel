@@ -43,6 +43,7 @@ export type ListCfg<T> = {
   actionMenu?: boolean;
   preserveQuery?: boolean;
   refreshKey?: number;
+  extraActions?: ReactNode;
 };
 
 const controlClass =
@@ -115,7 +116,7 @@ export function ListPage<T extends { id: string }>({ cfg }: { cfg: ListCfg<T> })
           title={cfg.title}
           hint={cfg.hint}
           actions={
-            primary && (
+            (primary || cfg.extraActions) && <div className="flex flex-wrap items-center gap-2">{cfg.extraActions}{primary && (
               <Button
                 onClick={() => {
                   if (primary.form) setFormOpen(true);
@@ -124,7 +125,7 @@ export function ListPage<T extends { id: string }>({ cfg }: { cfg: ListCfg<T> })
               >
                 {primary.label}
               </Button>
-            )
+            )}</div>
           }
         />
       )}

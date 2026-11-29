@@ -7,6 +7,8 @@
     "dev": "tsx watch src/server.ts",
     "typecheck": "tsc --noEmit",
     "seed": "tsx scripts/seed.ts",
+    "ceo:bootstrap": "tsx scripts/bootstrap-ceo.ts",
+    "ceo:verify": "tsx scripts/verify-ceo-login.ts",
     "db:format": "prisma format",
     "db:validate": "prisma validate",
     "db:generate": "prisma generate",

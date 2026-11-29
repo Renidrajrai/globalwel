@@ -56,11 +56,38 @@ const linkBody = z.object({
 
 catalogueRouter.post('/links', h(async (req, res) => {
   const body = parse(linkBody, req.body);
-  const link = await prisma.agencyCompanyLink.create({ data: {
-    ...body, startedAt: toDateOnly(body.startedAt), endedAt: body.endedAt ? toDateOnly(body.endedAt) : null,
-  }, include: { agency: true, company: true } });
+  const link = await prisma.$transaction(async (tx) => {
+    if (body.status === 'ACTIVE' && await tx.agencyCompanyLink.findFirst({ where: { agencyId: body.agencyId, companyId: body.companyId, status: 'ACTIVE' } }))
+      throw new HttpError(409, 'An active relationship already exists for this agency and company.');
+    return tx.agencyCompanyLink.create({ data: {
+      ...body, startedAt: toDateOnly(body.startedAt), endedAt: body.endedAt ? toDateOnly(body.endedAt) : null,
+    }, include: { agency: true, company: true } });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   await A(req, 'AGENCY_COMPANY_LINK_CREATED', 'agency_company_link', link.id);
   res.status(201).json({ data: serialize(link) });
+}));
+
+const agencyCompanyCreateBody = z.object({
+  agencyId: int,
+  company: z.object({ countryId: int, name: z.string().trim().min(2).max(200), contactName: z.string().trim().max(200).nullish(), phone: z.string().trim().max(50).nullish(), email: z.string().trim().email().max(254).nullish().or(z.literal('')), address: z.string().trim().max(1000).nullish(), status: z.string().trim().min(2).max(30).default('ACTIVE') }),
+  startedAt: date,
+  endedAt: z.preprocess((value) => value || null, date.nullable()),
+  status: z.string().trim().min(2).max(30).default('ACTIVE'),
+  notes: z.string().trim().max(1000).nullish(),
+});
+
+catalogueRouter.post('/agencies/:id/companies', h(async (req, res) => {
+  const agencyId = idOf(req.params.id);
+  const body = parse(agencyCompanyCreateBody.omit({ agencyId: true }), req.body);
+  const result = await prisma.$transaction(async (tx) => {
+    const company = await tx.company.create({ data: { ...body.company, email: body.company.email || null, contactName: body.company.contactName || null, phone: body.company.phone || null, address: body.company.address || null } });
+    const link = await tx.agencyCompanyLink.create({ data: {
+      agencyId, companyId: company.id, startedAt: toDateOnly(body.startedAt), endedAt: body.endedAt ? toDateOnly(body.endedAt) : null, status: body.status, notes: body.notes ?? null,
+    }, include: { agency: true, company: true } });
+    return { company, link };
+  });
+  await A(req, 'COMPANY_CREATED_AND_LINKED_TO_AGENCY', 'agency_company_link', result.link.id);
+  res.status(201).json({ data: serialize(result) });
 }));
 
 catalogueRouter.get('/links/history', h(async (req, res) => {
@@ -76,7 +103,14 @@ catalogueRouter.get('/links/history', h(async (req, res) => {
 
 catalogueRouter.patch('/links/:id', h(async (req, res) => {
   const body = parse(linkBody.partial(), req.body);
-  const link = await prisma.agencyCompanyLink.update({ where: { id: idOf(req.params.id) }, data: {
+  const id = idOf(req.params.id);
+  const current = await prisma.agencyCompanyLink.findUnique({ where: { id } });
+  if (!current) throw new HttpError(404, 'Agency-company relationship not found.');
+  const agencyId = body.agencyId ?? current.agencyId;
+  const companyId = body.companyId ?? current.companyId;
+  if ((body.status ?? current.status) === 'ACTIVE' && await prisma.agencyCompanyLink.findFirst({ where: { agencyId, companyId, status: 'ACTIVE', id: { not: id } } }))
+    throw new HttpError(409, 'An active relationship already exists for this agency and company.');
+  const link = await prisma.agencyCompanyLink.update({ where: { id }, data: {
     ...body,
     ...(body.startedAt ? { startedAt: toDateOnly(body.startedAt) } : {}),
     ...(body.endedAt ? { endedAt: toDateOnly(body.endedAt) } : {}),

@@ -1,215 +1,85 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
-import { Link, NavLink } from 'react-router-dom';
-import { MagnifyingGlass } from '@phosphor-icons/react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ErrorState, SkeletonRows } from '../components/ui';
 import { MODULES } from '../lib/modules';
-import { useJson } from '../lib/useApi';
 import { api } from '../lib/api';
+import { useJson } from '../lib/useApi';
 
-type BusinessMetrics = { activeAgencies: number | null; activeRefers: number | null; activeCompanies: number | null; activeDemands: number | null; countriesByRegion: { region: string | null; count: number }[]; requestedVacancies: number | null; selectedWorkers: number | null; vacanciesRemaining: number | null; pendingPhoto: number | null; pendingPcc: number | null; pendingMedical: number | null };
-type Summary = { activeApplications: number | null; pendingApprovals: number | null; totalApplicants?: number | null; onHoldApplications?: number | null; completedApplications?: number | null; businessMetrics?: BusinessMetrics | null };
-type LifecycleRow = { status: string; count: number };
-type SearchResult = { type: string; title: string; description: string; to: string };
-type ActivityRow = { id: string; at: string; action: string; actor: string; entityType: string | null; to: string | null };
-type StatState = { loading: boolean; error: string | null };
-
-const labels: Record<string, string> = {
-  ACTIVE: 'Active', ON_HOLD: 'On hold', STOPPED_PENDING_SETTLEMENT: 'Stopped pending settlement',
-  CLOSED_SUCCESSFULLY: 'Closed successfully', CLOSED_UNSUCCESSFULLY: 'Closed unsuccessfully',
-};
-const regionLabel = (region: string | null) => (region === 'EUROPE' ? 'Europe' : region === 'GULF' ? 'Gulf' : 'Unassigned');
+type Summary = { candidates: number; applications: number; activeApplications: number; activeDemands: number; successfulPlacements: number; expenses?: number };
+type SearchResult = { applicationId: number; applicationCode: string; status: string; candidateId: number; candidateName: string; passportNumber: string | null; agencyName: string | null; companyName: string | null };
+type Performance = { trend: { month: string; count: number }[]; statuses: { status: string; count: number }[] };
 
 export default function HomePage() {
-  const { can, me } = useAuth();
+  const { me, can, isCeo } = useAuth();
+  const navigate = useNavigate();
   const summary = useJson<Summary>('/analytics/summary');
-  const lifecycle = useJson<LifecycleRow[]>(can('application.read') ? '/analytics/lifecycle' : '');
-  const activity = useJson<ActivityRow[]>(can('audit.read') ? '/analytics/activity' : '');
-  const [query, setQuery] = useState(''); const [searchResults, setSearchResults] = useState<SearchResult[]>([]); const [searchLoading, setSearchLoading] = useState(false); const [searchError, setSearchError] = useState('');
+  const performance = useJson<Performance>('/analytics/application-performance');
   const modules = MODULES.filter((m) => m.path && can(...m.anyOf));
-  const maxCount = Math.max(1, ...(lifecycle.data ?? []).map((row) => row.count));
-  const canSeeApplications = can('application.read');
-  const canSeeApprovals = can('catalogue.approve', 'finance.settlement.approve', 'finance.commission.approve');
-  const stat: StatState = { loading: summary.loading, error: summary.error };
-  const metrics = summary.data?.businessMetrics;
-  const showProgress = !!metrics && !stat.loading && !stat.error && metrics.requestedVacancies != null && metrics.selectedWorkers != null && metrics.requestedVacancies > 0;
-
+  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState<{ data: SearchResult[]; loading: boolean; error: string | null }>({ data: [], loading: false, error: null });
   useEffect(() => {
-    const term = query.trim(); if (term.length < 2) { setSearchResults([]); setSearchError(''); setSearchLoading(false); return; }
-    let ignore = false; const timer = window.setTimeout(() => {
-      setSearchLoading(true); setSearchError('');
-      api<{ data: SearchResult[] }>(`/analytics/search?q=${encodeURIComponent(term)}`).then((result) => { if (!ignore) setSearchResults(result.data ?? []); })
-        .catch((e) => { if (!ignore) setSearchError(e instanceof Error ? e.message : 'Search is unavailable.'); })
-        .finally(() => { if (!ignore) setSearchLoading(false); });
-    }, 250);
+    if (query.trim().length < 2) { setSearch({ data: [], loading: false, error: null }); return; }
+    let ignore = false;
+    const timer = window.setTimeout(() => {
+      setSearch((current) => ({ ...current, loading: true, error: null }));
+      api<{ data: SearchResult[] }>(`/analytics/applications?q=${encodeURIComponent(query.trim())}`)
+        .then((result) => { if (!ignore) setSearch({ data: result.data, loading: false, error: null }); })
+        .catch((err) => { if (!ignore) setSearch({ data: [], loading: false, error: err instanceof Error ? err.message : 'Search could not be completed.' }); });
+    }, 300);
     return () => { ignore = true; window.clearTimeout(timer); };
   }, [query]);
+  const showResults = query.trim().length >= 2;
+  return <div>
+    <header className="rise max-w-2xl">
+      <h1 className="heading-5">Welcome, {me?.user.fullName}</h1>
+      <p className="body-6 mt-2 text-muted">Business activity and quick actions · {new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(new Date())}</p>
+      <div className="mt-4 flex flex-wrap gap-2"><Link to="/intake" className="button-link-primary">Register applicant</Link><Link to="/applications" className="button-link-secondary">Track applications</Link><Link to="/demands" className="button-link-secondary">Review demands</Link>{isCeo && <Link to="/users" className="button-link-secondary">Manage users</Link>}</div>
+    </header>
 
-  return (
-    <div>
-      <header className="rise max-w-2xl">
-        <h1 className="heading-5">Welcome, {me?.user.fullName}</h1>
-        <p className="body-6 mt-2 text-muted">Business activity and items that may need your attention · {new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(new Date())}</p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {can('candidate.create') && can('application.create') && <Link to="/intake" className="button-link-primary">Register applicant</Link>}
-          {can('catalogue.manage') && <><Link to="/demands" className="button-link-secondary">Create demand</Link><Link to="/agencies" className="button-link-secondary">Add overseas agency</Link></>}
-          <a href="#quick-search-heading" className="button-link-secondary">Search records</a>
-        </div>
-      </header>
+    <section className="relative mt-7 max-w-4xl" aria-label="Applicant and application search">
+      <label htmlFor="dashboard-search" className="sr-only">Search applicants and applications</label>
+      <div className="flex items-center gap-3 rounded-xl border border-line bg-bg px-4 shadow-sm focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-fg">
+        <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 shrink-0 text-muted" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
+        <input id="dashboard-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by applicant, application ID, passport, agency or company..." className="body-3 min-w-0 flex-1 bg-transparent py-4 outline-none placeholder:text-muted" aria-controls="dashboard-search-results" aria-expanded={showResults} />
+      </div>
+      {showResults && <div id="dashboard-search-results" role="region" aria-label="Search results" className="absolute inset-x-0 top-full z-20 mt-2 max-h-[min(28rem,70vh)] overflow-y-auto rounded-xl border border-line bg-bg shadow-xl">
+        {search.loading ? <p className="body-6 p-4 text-muted" role="status">Searching applicants and applications…</p> : search.error ? <div className="p-4"><p role="alert" className="body-6 text-danger">{search.error}</p></div> : search.data.length === 0 ? <p className="body-6 p-4 text-muted">No applications match this search.</p> : <ul>{search.data.map((item) => <li key={item.applicationId} className="border-b border-line last:border-0"><button type="button" onClick={() => navigate(`/applications/${item.applicationId}`)} className="w-full px-4 py-3 text-left hover:bg-surface focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-fg"><span className="flex flex-wrap items-center justify-between gap-2"><span className="title-4">{item.candidateName}</span><span className="caption-5 text-muted">{item.applicationCode}</span></span><span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 caption-5 text-muted"><span>Passport {item.passportNumber || '—'}</span><span>{item.agencyName || 'No agency'}</span><span>{item.companyName || 'No company selected'}</span><span className="font-medium text-fg">{item.status.replaceAll('_', ' ')}</span></span></button></li>)}</ul>}
+      </div>}
+    </section>
 
-      <section className="mt-8 max-w-3xl" aria-labelledby="quick-search-heading">
-        <h2 id="quick-search-heading" className="heading-6">Quick search</h2>
-        <p className="body-6 mt-1 text-muted">Type at least two characters to search.</p>
-        <div className="relative mt-3">
-          <MagnifyingGlass size={20} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-          <input id="home-search" type="search" aria-labelledby="quick-search-heading" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Applicant, company, agency, demand or job title" className="body-3 w-full rounded-xl border border-line bg-bg py-3 pl-10 pr-3 placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg" />
-        </div>
-        {searchLoading && <p role="status" className="caption-5 mt-3 text-muted">Searching…</p>}
-        {searchError && <p role="alert" className="caption-5 mt-3 text-danger">{searchError}</p>}
-        {searchResults.length > 0 && <ul className="mt-3 divide-y divide-line overflow-hidden rounded-xl border border-line bg-bg" aria-label="Search results">{searchResults.map((result) => <li key={`${result.type}-${result.to}`}>
-          <Link to={result.to} className="flex items-start justify-between gap-4 px-4 py-3 hover:bg-surface focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-fg">
-            <span className="min-w-0"><span className="title-4 block">{result.title}</span><span className="caption-5 mt-1 block text-muted">{result.description}</span></span>
-            <span className="caption-4 shrink-0 rounded-md bg-surface px-2 py-0.5 text-muted">{result.type}</span>
-          </Link></li>)}</ul>}
-        {query.trim().length >= 2 && !searchLoading && !searchError && searchResults.length === 0 && <p className="caption-5 mt-3 text-muted">No matching records.</p>}
-      </section>
+    <section className="mt-8 max-w-4xl" aria-labelledby="metrics-heading">
+      <h2 id="metrics-heading" className="title-2">At a glance</h2>
+      {summary.loading ? <div className="mt-4"><SkeletonRows rows={3} /></div> : summary.error ? <div className="mt-4"><ErrorState message={summary.error} retry={summary.reload} /></div> : <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Metric label="Applicants" value={summary.data?.candidates} to="/candidates"/><Metric label="Applications" value={summary.data?.applications} to="/applications"/><Metric label="Active applications" value={summary.data?.activeApplications} to="/applications"/><Metric label="Active demands" value={summary.data?.activeDemands} to="/demands"/><Metric label="Placement rate" value={summary.data?.applications ? `${Math.round(summary.data.successfulPlacements / summary.data.applications * 100)}%` : '—'} to="/applications" hint="Applications with a recorded company join date divided by all applications."/>{isCeo && <Metric label="Expense records" value={summary.data?.expenses} to="/finance"/>}
+      </dl>}
+    </section>
 
-      {(canSeeApplications || canSeeApprovals) && <section className="mt-8" aria-labelledby="metrics-heading">
-        <h2 id="metrics-heading" className="title-2">At a glance</h2>
-        <dl className={`mt-4 grid divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface ${canSeeApplications && canSeeApprovals ? 'sm:grid-cols-2 sm:divide-x sm:divide-y-0' : ''}`}>
-          {canSeeApplications && <div className="p-6"><dt className="body-5 text-muted">Active applications</dt><dd className="mt-2"><StatValue size="xl" value={summary.data?.activeApplications} {...stat} /></dd></div>}
-          {canSeeApprovals && <div className="p-6"><dt className="body-5 text-muted">Pending approvals</dt><dd className="mt-2"><StatValue size="xl" value={summary.data?.pendingApprovals} {...stat} /></dd></div>}
-        </dl>
-        {summary.error && <div className="mt-3"><ErrorState message={summary.error} retry={summary.reload} /></div>}
-      </section>}
+    <section className="mt-9 max-w-4xl" aria-labelledby="performance-heading">
+      <div className="flex flex-wrap items-end justify-between gap-2"><div><h2 id="performance-heading" className="title-2">Application performance</h2><p className="body-6 mt-1 text-muted">Monthly applications and current status distribution. Placement rate counts applications with a recorded company join date.</p></div></div>
+      {performance.loading ? <div className="mt-4"><SkeletonRows rows={4}/></div> : performance.error ? <div className="mt-4"><ErrorState message={performance.error} retry={performance.reload}/></div> : !performance.data?.trend.some((item) => item.count) ? <div className="mt-4 rounded-xl border border-line p-6 body-6 text-muted">Application activity will appear here when records are available.</div> : <div className="mt-4 grid gap-4 lg:grid-cols-[1.7fr_1fr]">
+        <div className="rounded-xl border border-line bg-bg p-4 sm:p-5"><h3 className="title-4">Applications over time</h3><TrendChart points={performance.data.trend}/></div>
+        <div className="rounded-xl border border-line bg-bg p-4 sm:p-5"><h3 className="title-4">Status breakdown</h3><StatusBars rows={performance.data.statuses}/></div>
+      </div>}
+    </section>
 
-      {(can('candidate.read') || canSeeApplications || can('catalogue.read')) && <section className="mt-8" aria-labelledby="operations-heading">
-        <h2 id="operations-heading" className="title-2">Operational snapshot</h2>
-        <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-5">
-          {can('candidate.read') && <MetricLink to="/candidates" label="Applicants" value={summary.data?.totalApplicants} {...stat} />}
-          {canSeeApplications && <MetricLink to="/applications?lifecycleStatus=ACTIVE" label="Active applications" value={summary.data?.activeApplications} {...stat} />}
-          {canSeeApplications && <MetricLink to="/applications?lifecycleStatus=ON_HOLD" label="On hold" value={summary.data?.onHoldApplications} {...stat} />}
-          {canSeeApplications && <MetricLink to="/applications?lifecycleStatus=CLOSED_SUCCESSFULLY" label="Completed" value={summary.data?.completedApplications} {...stat} />}
-          {can('catalogue.read') && <MetricLink to="/demands?active=true" label="Active demands" value={metrics?.activeDemands} {...stat} />}
-        </div>
-      </section>}
-
-      {canSeeApplications && <section className="mt-8" aria-labelledby="lifecycle-heading">
-        <div className="flex items-end justify-between gap-4">
-          <div><h2 id="lifecycle-heading" className="title-2">Applications by status</h2>
-            <p className="body-6 mt-1 text-muted">Application lifecycle, across all recruitment stages.</p></div>
-        </div>
-        <div className="mt-4 rounded-xl border border-line bg-bg p-5">
-          {lifecycle.loading ? <SkeletonRows rows={5} /> : lifecycle.error ? <ErrorState message={lifecycle.error} retry={lifecycle.reload} /> : lifecycle.data?.every((row) => row.count === 0) ? (
-            <p className="body-6 py-5 text-center text-muted">No applications have been recorded yet.</p>
-          ) : <div className="flex flex-col gap-4" role="list" aria-label="Application counts by lifecycle status">
-            {(lifecycle.data ?? []).map((row) => <div key={row.status} role="listitem" className="grid grid-cols-[minmax(9rem,1fr)_3fr_2.5rem] items-center gap-3">
-              <span className="body-6">{labels[row.status] ?? row.status}</span>
-              <div className="h-3 overflow-hidden rounded-sm bg-surface" role="img" aria-label={`${row.count} ${labels[row.status] ?? row.status} applications`}>
-                <div className="h-full rounded-sm bg-primary" style={{ width: `${row.count ? Math.max(3, (row.count / maxCount) * 100) : 0}%` }} />
-              </div>
-              <span className="title-4 text-right tabular-nums">{row.count}</span>
-            </div>)}
-          </div>}
-        </div>
-      </section>}
-
-      {metrics && <section className="mt-10" aria-labelledby="business-metrics-heading">
-        <h2 id="business-metrics-heading" className="title-2">Recruitment overview</h2>
-        <div className="mt-4 overflow-hidden rounded-xl border border-line bg-bg">
-          <div className="grid divide-y divide-line lg:grid-cols-[3fr_2fr] lg:divide-x lg:divide-y-0">
-            <Group title="Demand and workforce">
-              <dl className="mt-4 grid grid-cols-3 gap-4">
-                <Figure label="Workers requested" value={metrics.requestedVacancies} {...stat} />
-                <Figure label="Workers selected" value={metrics.selectedWorkers} {...stat} />
-                <Figure label="Vacancies remaining" value={metrics.vacanciesRemaining} {...stat} />
-              </dl>
-              {showProgress && <div className="mt-4">
-                <div className="h-2 overflow-hidden rounded-sm bg-surface" role="img" aria-label={`${metrics.selectedWorkers} of ${metrics.requestedVacancies} requested workers selected`}>
-                  <div className="h-full rounded-sm bg-primary" style={{ width: `${Math.min(100, ((metrics.selectedWorkers ?? 0) / (metrics.requestedVacancies ?? 1)) * 100)}%` }} />
-                </div>
-                <p className="caption-5 mt-2 text-muted">{metrics.selectedWorkers} of {metrics.requestedVacancies} requested workers selected</p>
-              </div>}
-              <dl className="mt-4 divide-y divide-line border-t border-line">
-                <StatRow label="Active demands" value={metrics.activeDemands} {...stat} />
-              </dl>
-            </Group>
-            <Group title="Documentation and readiness">
-              <dl className="mt-2 divide-y divide-line">
-                <StatRow label="Photo pending" value={metrics.pendingPhoto} {...stat} />
-                <StatRow label="PCC pending" value={metrics.pendingPcc} {...stat} />
-                <StatRow label="Medical pending" value={metrics.pendingMedical} {...stat} />
-              </dl>
-            </Group>
-          </div>
-          <div className="grid divide-y divide-line border-t border-line md:grid-cols-2 md:divide-x md:divide-y-0">
-            <Group title="Recruitment network">
-              <dl className="mt-2 divide-y divide-line">
-                <StatRow label="Overseas agencies" value={metrics.activeAgencies} {...stat} />
-                <StatRow label="Refer sources" value={metrics.activeRefers} {...stat} />
-                <StatRow label="Companies" value={metrics.activeCompanies} {...stat} />
-              </dl>
-            </Group>
-            <Group title="Geographical coverage">
-              {metrics.countriesByRegion.length === 0 ? <p className="body-6 mt-3 text-muted">No countries recorded yet.</p> : <dl className="mt-2 divide-y divide-line">
-                {metrics.countriesByRegion.map((row) => <StatRow key={row.region ?? 'unassigned'} label={`${regionLabel(row.region)} countries`} value={row.count} {...stat} />)}
-              </dl>}
-            </Group>
-          </div>
-        </div>
-      </section>}
-
-      {can('audit.read') && <section className="mt-10" aria-labelledby="activity-heading">
-        <h2 id="activity-heading" className="title-2">Recent business activity</h2>
-        {activity.loading ? <div className="mt-3"><SkeletonRows rows={4} /></div> : activity.error ? <div className="mt-3"><ErrorState message={activity.error} retry={activity.reload} /></div> : !activity.data?.length ? <p className="body-6 mt-3 text-muted">No recent business activity.</p> : <ol className="mt-3 divide-y divide-line border-y border-line">{activity.data.map((row) => <li key={row.id} className="flex flex-wrap items-baseline justify-between gap-2 py-3"><div className="min-w-0"><p className="body-5">{row.to ? <Link className="underline decoration-line underline-offset-2" to={row.to}>{row.action}</Link> : row.action}</p><p className="caption-5 mt-1 text-muted">{row.actor} · {row.entityType?.replaceAll('_', ' ') ?? 'record'}</p></div><time className="caption-5 shrink-0 text-muted" dateTime={row.at}>{new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(row.at))}</time></li>)}</ol>}
-      </section>}
-
-      <section className="mt-10" aria-labelledby="workspace-heading">
-        <h2 id="workspace-heading" className="title-2">Workspace</h2>
-        <p className="body-6 mt-1 text-muted">Modules available to your role.</p>
-        {modules.length === 0 ? <div className="mt-4 rounded-xl border border-line p-6"><p className="title-3">No modules are assigned to your role</p><p className="body-6 mt-2 text-muted">Ask an administrator to review your access.</p></div> : (
-          <ul className="mt-4 grid md:grid-cols-2 md:gap-x-10">
-            {modules.map((m) => <li key={m.key} className="border-b border-line">
-              <NavLink to={m.path!} className="-mx-3 flex items-start gap-3 rounded-lg px-3 py-3 transition-colors duration-300 ease-weighted hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg">
-                <m.icon size={20} aria-hidden="true" className="mt-0.5 shrink-0 text-muted" />
-                <span className="min-w-0"><span className="title-4 block">{m.title}</span><span className="body-6 mt-1 block text-muted">{m.description}</span></span>
-              </NavLink>
-            </li>)}
-          </ul>
-        )}
-      </section>
-    </div>
-  );
+    <section className="mt-10" aria-labelledby="workspace-heading"><h2 id="workspace-heading" className="title-2">Workspace</h2><p className="body-6 mt-1 text-muted">Modules available to your role.</p>{modules.length === 0 ? <div className="mt-4 rounded-xl border border-line p-6"><p className="title-3">No modules are assigned to your role</p></div> : <ul className="mt-4 grid md:grid-cols-2 md:gap-x-10">{modules.map((m) => <li key={m.key} className="border-b border-line"><NavLink to={m.path!} className="-mx-3 flex items-start gap-3 rounded-lg px-3 py-3 transition-colors duration-300 ease-weighted hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"><m.icon size={20} aria-hidden="true" className="mt-0.5 shrink-0 text-muted"/><span className="min-w-0"><span className="title-4 block">{m.title}</span><span className="body-6 mt-1 block text-muted">{m.description}</span></span></NavLink></li>)}</ul>}</section>
+  </div>;
 }
 
-const sizes = {
-  xl: { text: 'heading-3', skeleton: 'h-9 w-20' },
-  lg: { text: 'heading-5', skeleton: 'h-8 w-14' },
-  sm: { text: 'title-4', skeleton: 'h-5 w-8' },
-} as const;
+function Metric({ label, value, to, hint }: { label: string; value?: number | string | null; to: string; hint?: string }): ReactNode { return <Link to={to} title={hint} className="min-w-0 rounded-xl border border-line bg-bg p-5 hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"><dt className="caption-5 text-muted">{label}{hint && <span aria-hidden="true"> ⓘ</span>}</dt><dd className="heading-4 mt-2 tabular-nums">{value ?? '—'}</dd></Link>; }
 
-/** One real number. Loading shows a placeholder, an error shows "Unavailable", a missing value shows a dash. A real zero shows 0. */
-function StatValue({ size, value, loading, error }: StatState & { size: keyof typeof sizes; value?: number | null }) {
-  if (loading) return <><span aria-hidden="true" className={`block animate-pulse rounded bg-line ${sizes[size].skeleton}`} /><span className="sr-only">Loading</span></>;
-  if (error) return <span className="body-6 text-muted">Unavailable</span>;
-  return <span className={`tabular-nums ${sizes[size].text}`}>{value ?? '—'}</span>;
+function TrendChart({ points }: { points: Performance['trend'] }) {
+  const width = 680, height = 210, pad = { top: 16, right: 10, bottom: 36, left: 30 };
+  const max = Math.max(1, ...points.map((point) => point.count));
+  const innerWidth = width - pad.left - pad.right, innerHeight = height - pad.top - pad.bottom;
+  return <div className="mt-4 w-full overflow-x-auto"><svg role="img" aria-label="Monthly application count for the last twelve months" viewBox={`0 0 ${width} ${height}`} className="h-auto min-w-[34rem] w-full">
+    {[0, .5, 1].map((step) => { const y = pad.top + innerHeight * step; return <g key={step}><line x1={pad.left} x2={width-pad.right} y1={y} y2={y} stroke="currentColor" className="text-line"/><text x={pad.left-7} y={y+4} textAnchor="end" className="fill-muted" fontSize="11">{Math.round(max*(1-step))}</text></g>; })}
+    {points.map((point, index) => { const slot = innerWidth / points.length, barWidth = Math.max(5, slot * .55), barHeight = point.count / max * innerHeight, x = pad.left + index*slot + (slot-barWidth)/2; const label = new Intl.DateTimeFormat(undefined,{month:'short'}).format(new Date(`${point.month.slice(0,7)}-01T00:00:00`)); return <g key={point.month}><rect x={x} y={pad.top+innerHeight-barHeight} width={barWidth} height={Math.max(1,barHeight)} rx="3" className="fill-primary"><title>{label}: {point.count} applications</title></rect><text x={x+barWidth/2} y={height-11} textAnchor="middle" className="fill-muted" fontSize="10">{label}</text></g>; })}
+  </svg></div>;
 }
 
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  const id = useId();
-  return <section aria-labelledby={id} className="min-w-0 p-6"><h3 id={id} className="caption-3 text-muted">{title}</h3>{children}</section>;
-}
-
-function Figure({ label, value, loading, error }: StatState & { label: string; value?: number | null }) {
-  return <div className="min-w-0"><dt className="caption-5 text-muted">{label}</dt><dd className="mt-1"><StatValue size="lg" value={value} loading={loading} error={error} /></dd></div>;
-}
-
-function StatRow({ label, value, loading, error }: StatState & { label: string; value?: number | null }) {
-  return <div className="flex items-center justify-between gap-4 py-3"><dt className="body-6 text-muted">{label}</dt><dd><StatValue size="sm" value={value} loading={loading} error={error} /></dd></div>;
-}
-
-function MetricLink({ to, label, value, loading, error }: StatState & { to: string; label: string; value?: number | null }) {
-  return <Link to={to} className="min-w-0 rounded-lg border border-line bg-bg p-4 hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg">
-    <span className="caption-5 block text-muted">{label}</span><span className="mt-2 block"><StatValue size="lg" value={value} loading={loading} error={error} /></span>
-  </Link>;
+function StatusBars({ rows }: { rows: Performance['statuses'] }) {
+  const total = rows.reduce((sum, row) => sum + row.count, 0);
+  return <ul className="mt-4 space-y-4">{rows.map((row) => <li key={row.status}><div className="mb-1 flex justify-between gap-3 body-6"><span className="truncate">{row.status.replaceAll('_',' ')}</span><span className="tabular-nums text-muted">{row.count} · {total ? Math.round(row.count/total*100) : 0}%</span></div><div className="h-2 overflow-hidden rounded-full bg-surface"><div className="h-full rounded-full bg-primary" style={{width:`${total ? row.count/total*100 : 0}%`}}/></div></li>)}</ul>;
 }

@@ -1,5 +1,6 @@
+import type { ReactNode } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
-import { useAuth } from './AuthContext';
+import { useAuth, type Role } from './AuthContext';
 
 export function RequireAuth() {
   const { status } = useAuth();
@@ -18,4 +19,11 @@ export function RequireAuth() {
   }
   if (status === 'anon') return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   return <Outlet />;
+}
+
+export function RequireRole({ role, children }: { role: Role; children: ReactNode }) {
+  const { can, status } = useAuth();
+  if (status === 'loading') return null;
+  if (!can(role)) return <Navigate to="/" replace />;
+  return <>{children}</>;
 }

@@ -11,7 +11,7 @@ export function AppShell() {
   const { dark, toggle } = useTheme();
   const [open, setOpen] = useState(false);
   const visible = MODULES.filter((m) => m.path && can(...m.anyOf));
-  const roles = (me?.roles ?? []).map((r) => ROLE_LABELS[r] ?? r).join(', ');
+  const roles = me?.role ? ROLE_LABELS[me.role] : '';
 
   return (
     <div className="min-h-dvh md:flex">

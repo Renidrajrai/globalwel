@@ -1,12 +1,11 @@
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
-import { RequireAuth } from './auth/RequireAuth';
+import { RequireAuth, RequireRole } from './auth/RequireAuth';
 import { AppShell } from './components/AppShell';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import {
   ApplicationsPage,
   ApplicationDetailPage,
-  ApprovalsPage,
   AuditPage,
   CandidatesPage,
   CandidateDetailPage,
@@ -46,18 +45,15 @@ export default function App() {
           <Route path="countries/:id" element={<Navigate to="/demands?manageCountries=1" replace />} />
           <Route path="agencies" element={<AgenciesPage />} />
           <Route path="agencies/:id" element={<AgenciesPage />} />
-          <Route path="refers/:id" element={<AgenciesPage />} />
-          <Route path="companies" element={<Navigate to="/agencies" replace />} />
+          <Route path="companies" element={<CompaniesPage />} />
           <Route path="companies/:id" element={<CompaniesPage />} />
           <Route path="demands" element={<DemandsPage />} />
           <Route path="demands/:id" element={<DemandDetailPage />} />
           <Route path="agents" element={<Navigate to="/agencies" replace />} />
-          <Route path="demand-pricing" element={<Navigate to="/demands" replace />} />
           <Route path="catalogue" element={<Navigate to="/demands" replace />} />
           <Route path="finance" element={<FinancePage />} />
-          <Route path="approvals" element={<ApprovalsPage />} />
-          <Route path="users" element={<UsersPage />} />
-          <Route path="audit" element={<AuditPage />} />
+          <Route path="users" element={<RequireRole role="CEO"><UsersPage /></RequireRole>} />
+          <Route path="audit" element={<RequireRole role="CEO"><AuditPage /></RequireRole>} />
           <Route path="*" element={<NotFound />} />
         </Route>
       </Route>
