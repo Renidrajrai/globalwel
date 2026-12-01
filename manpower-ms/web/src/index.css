@@ -1,0 +1,164 @@
+/* Hallmark · checked: 2026-11-23 · genre: modern-minimal (inferred)
+ * floor: 0 FAIL · fixed: 11 (19, 20, 48) · structural: 0 printed
+ * built: the project · redesign: polish · v2.0.0 */
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --ease-weighted: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root {
+  --bg: #faf7f2;
+  --surface: #fffdf8;
+  --line: #e6e2db;
+  --fg: #2b2b2b;
+  --muted: #6b6b6b;
+  --primary: #58734d;
+  --primary-hover: #4b6542;
+  --soft-matcha: #eaf0e5;
+  --on-primary: #ffffff;
+  --danger: #b42318;
+  --table-heading: #5f7853;
+  --table-row: #fffdf8;
+  --table-row-alt: #f4f7f0;
+  --table-hover: #eaf0e5;
+  --dark-bg: #181818;
+  --dark-surface: #1f1f1f;
+  --dark-line: #313131;
+  --dark-fg: #f2f2f2;
+  --dark-muted: #a3a3a3;
+  --dark-primary: #58734d;
+  --dark-primary-hover: #4b6542;
+  --dark-soft-matcha: #273323;
+  --dark-on-primary: #ffffff;
+  --dark-danger: #f97066;
+  --dark-table-heading: #b7d2aa;
+  --dark-table-row: #1f1f1f;
+  --dark-table-row-alt: #222a20;
+}
+
+.dark {
+  --bg: var(--dark-bg);
+  --surface: var(--dark-surface);
+  --line: var(--dark-line);
+  --fg: var(--dark-fg);
+  --muted: var(--dark-muted);
+  --primary: var(--dark-primary);
+  --primary-hover: var(--dark-primary-hover);
+  --soft-matcha: var(--dark-soft-matcha);
+  --on-primary: var(--dark-on-primary);
+  --danger: var(--dark-danger);
+  --table-heading: var(--dark-table-heading);
+  --table-row: var(--dark-table-row);
+  --table-row-alt: var(--dark-table-row-alt);
+  --table-hover: var(--dark-soft-matcha);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-soft-matcha: var(--soft-matcha);
+  --color-on-primary: var(--on-primary);
+  --color-danger: var(--danger);
+}
+
+@layer components {
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+  }
+  .data-table thead {
+    background-color: var(--surface);
+  }
+  .data-table th {
+    padding: 0.625rem 0.75rem;
+    color: var(--table-heading);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.25rem;
+    text-align: left;
+  }
+  .data-table tbody tr {
+    border-top: 1px solid var(--line);
+    background-color: var(--table-row);
+  }
+  .data-table tbody tr:nth-child(even) {
+    background-color: var(--table-row-alt);
+  }
+  .data-table tbody tr:hover {
+    background-color: var(--table-hover);
+  }
+  .data-table tbody tr.data-table-status {
+    background-color: color-mix(in srgb, var(--danger) 5%, var(--table-row));
+  }
+  .data-table tbody tr.data-table-status:hover {
+    background-color: color-mix(in srgb, var(--danger) 8%, var(--table-hover));
+  }
+  .data-table td {
+    padding: 0.75rem;
+    color: var(--fg);
+    vertical-align: top;
+  }
+}
+
+@utility button-link-primary { @apply inline-flex items-center justify-center rounded-lg bg-primary px-3 py-2 text-on-primary button-sm transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
+@utility button-link-secondary { @apply inline-flex items-center justify-center rounded-lg border border-line bg-bg px-3 py-2 text-fg button-sm transition-colors hover:border-primary hover:bg-soft-matcha focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }
+
+@layer base {
+  html, body { overflow-x: clip; }
+  body { @apply bg-bg text-fg antialiased; }
+  input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
+  option:checked { background-color: var(--soft-matcha); color: var(--fg); }
+  :focus-visible { outline-color: var(--primary); }
+  h1, h2, h3 { text-wrap: balance; }
+  p { text-wrap: pretty; }
+}
+
+@utility heading-1 { @apply text-6xl font-semibold; }
+@utility heading-2 { @apply text-5xl font-semibold; }
+@utility heading-3 { @apply text-4xl font-semibold; }
+@utility heading-4 { @apply text-3xl font-semibold; }
+@utility heading-5 { @apply text-2xl font-semibold; }
+@utility heading-6 { @apply text-xl font-semibold; }
+@utility title-1 { @apply text-xl font-medium; }
+@utility title-2 { @apply text-lg font-medium; }
+@utility title-3 { @apply text-base font-medium; }
+@utility title-4 { @apply text-sm font-medium; }
+@utility title-5 { @apply text-xs font-medium; }
+@utility body-1 { @apply text-base font-semibold; }
+@utility body-2 { @apply text-base font-medium; }
+@utility body-3 { @apply text-base font-normal; }
+@utility body-4 { @apply text-sm font-semibold; }
+@utility body-5 { @apply text-sm font-medium; }
+@utility body-6 { @apply text-sm font-normal; }
+@utility button-lg { @apply text-lg font-semibold; }
+@utility button-md { @apply text-base font-semibold; }
+@utility button-sm { @apply text-sm font-semibold; }
+@utility button-xsm { @apply text-xs font-semibold; }
+@utility caption-1 { @apply text-sm font-medium; }
+@utility caption-2 { @apply text-sm font-normal; }
+@utility caption-3 { @apply text-xs font-semibold; }
+@utility caption-4 { @apply text-xs font-medium; }
+@utility caption-5 { @apply text-xs font-normal; }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.rise { animation: rise 500ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .rise { animation: fade 300ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+}
