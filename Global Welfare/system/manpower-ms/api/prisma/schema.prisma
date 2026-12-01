@@ -1,0 +1,711 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CEO
+  STAFF
+
+  @@map("user_role")
+}
+
+enum UserStatus {
+  ACTIVE
+  DISABLED
+
+  @@map("user_status")
+}
+
+enum ExpenseCategoryScope {
+  COMPANY
+  APPLICATION
+  BOTH
+
+  @@map("expense_category_scope")
+}
+
+model User {
+  id                      Int                        @id @default(autoincrement())
+  fullName                String                     @map("full_name")
+  email                   String                     @unique
+  passwordHash            String                     @map("password_hash")
+  role                    Role
+  status                  UserStatus                 @default(ACTIVE)
+  createdAt               DateTime                   @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastLoginAt             DateTime?                  @map("last_login_at") @db.Timestamptz(3)
+  sessions                Session[]
+  uploadedFiles           StoredFile[]               @relation("StoredFileUploader")
+  recordedPayments        CandidatePayment[]         @relation("PaymentRecorder")
+  recordedCompanyExpenses CompanyExpense[]           @relation("CompanyExpenseRecorder")
+  refundsPaid             RefundPayment[]            @relation("RefundPayer")
+  commissionsPaid         CommissionPayment[]        @relation("CommissionPayer")
+  timelineEvents          ApplicationTimelineEvent[] @relation("TimelinePerformer")
+  interviews              ApplicationInterview[]     @relation("InterviewRecorder")
+  deploymentUpdates       ApplicationDeployment[]    @relation("DeploymentUpdater")
+  settlements             ApplicationSettlement[]    @relation("SettlementRecorder")
+  auditLogs               AuditLog[]                 @relation("AuditActor")
+
+  @@map("app_user")
+}
+
+model Session {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     Int       @map("user_id")
+  tokenHash  String    @unique @map("token_hash")
+  csrfToken  String    @map("csrf_token")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  userId     Int?     @map("user_id")
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String?  @map("entity_id")
+  beforeData Json?    @map("before_data")
+  afterData  Json?    @map("after_data")
+  occurredAt DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  user       User?    @relation("AuditActor", fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([occurredAt])
+  @@index([userId])
+  @@map("audit_log")
+}
+
+model Country {
+  id          Int              @id @default(autoincrement())
+  name        String           @unique
+  iso2        String           @unique @db.Char(2)
+  iso3        String           @unique @db.Char(3)
+  active      Boolean          @default(true)
+  agencies    OverseasAgency[]
+  companies   Company[]
+  jobPostings JobPosting[]     @relation("JobPostingDestination")
+
+  @@map("country")
+}
+
+model OverseasAgency {
+  id          Int                 @id @default(autoincrement())
+  countryId   Int                 @map("country_id")
+  name        String
+  contactName String?             @map("contact_name")
+  phone       String?
+  email       String?
+  address     String?
+  status      String              @default("ACTIVE")
+  country     Country             @relation(fields: [countryId], references: [id], onDelete: Restrict)
+  links       AgencyCompanyLink[]
+
+  @@index([countryId])
+  @@map("overseas_agency")
+}
+
+model Company {
+  id          Int                 @id @default(autoincrement())
+  countryId   Int                 @map("country_id")
+  name        String
+  contactName String?             @map("contact_name")
+  phone       String?
+  email       String?
+  address     String?
+  status      String              @default("ACTIVE")
+  country     Country             @relation(fields: [countryId], references: [id], onDelete: Restrict)
+  links       AgencyCompanyLink[]
+
+  @@index([countryId])
+  @@map("company")
+}
+
+model AgencyCompanyLink {
+  id        Int            @id @default(autoincrement())
+  agencyId  Int            @map("agency_id")
+  companyId Int            @map("company_id")
+  startedAt DateTime       @map("started_at") @db.Date
+  endedAt   DateTime?      @map("ended_at") @db.Date
+  status    String         @default("ACTIVE")
+  notes     String?
+  agency    OverseasAgency @relation(fields: [agencyId], references: [id], onDelete: Restrict)
+  company   Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  demands   Demand[]
+
+  @@index([agencyId, companyId, startedAt])
+  @@index([status])
+  @@map("agency_company_link")
+}
+
+model Demand {
+  id                  Int               @id @default(autoincrement())
+  agencyCompanyLinkId Int               @map("agency_company_link_id")
+  demandReference     String            @unique @map("demand_reference")
+  externalReference   String?           @map("external_reference")
+  receivedAt          DateTime          @map("received_at") @db.Date
+  expiresAt           DateTime?         @map("expires_at") @db.Date
+  status              String            @default("ACTIVE")
+  notes               String?
+  link                AgencyCompanyLink @relation(fields: [agencyCompanyLinkId], references: [id], onDelete: Restrict)
+  jobPostings         JobPosting[]
+
+  @@index([status])
+  @@map("demand")
+}
+
+model JobTitle {
+  id          Int          @id @default(autoincrement())
+  name        String       @unique
+  description String?
+  active      Boolean      @default(true)
+  jobPostings JobPosting[]
+
+  @@map("job_title")
+}
+
+model JobPosting {
+  id                   Int                        @id @default(autoincrement())
+  demandId             Int                        @map("demand_id")
+  jobTitleId           Int                        @map("job_title_id")
+  destinationCountryId Int?                       @map("destination_country_id")
+  vacancies            Int
+  salaryAmount         Decimal                    @map("salary_amount") @db.Decimal(14, 2)
+  salaryCurrency       String                     @map("salary_currency") @db.Char(3)
+  requirements         String?
+  status               String                     @default("ACTIVE")
+  demand               Demand                     @relation(fields: [demandId], references: [id], onDelete: Restrict)
+  jobTitle             JobTitle                   @relation(fields: [jobTitleId], references: [id], onDelete: Restrict)
+  destinationCountry   Country?                   @relation("JobPostingDestination", fields: [destinationCountryId], references: [id], onDelete: Restrict)
+  priceVersions        JobPriceVersion[]
+  preferences          ApplicationJobPreference[]
+  selectedApplications Application[]              @relation("ApplicationSelectedPosting")
+  interviews           ApplicationInterview[]
+
+  @@index([demandId])
+  @@index([jobTitleId])
+  @@map("job_posting")
+}
+
+model JobPriceVersion {
+  id             Int              @id @default(autoincrement())
+  jobPostingId   Int              @map("job_posting_id")
+  standardAmount Decimal          @map("standard_amount") @db.Decimal(14, 2)
+  currency       String           @db.Char(3)
+  effectiveFrom  DateTime         @map("effective_from") @db.Date
+  effectiveTo    DateTime?        @map("effective_to") @db.Date
+  notes          String?
+  jobPosting     JobPosting       @relation(fields: [jobPostingId], references: [id], onDelete: Restrict)
+  components     PriceComponent[]
+  applications   Application[]    @relation("ApplicationPriceVersion")
+
+  @@index([jobPostingId, effectiveFrom])
+  @@map("job_price_version")
+}
+
+model PriceComponent {
+  id                Int             @id @default(autoincrement())
+  jobPriceVersionId Int             @map("job_price_version_id")
+  name              String
+  amount            Decimal         @db.Decimal(14, 2)
+  description       String?
+  version           JobPriceVersion @relation(fields: [jobPriceVersionId], references: [id], onDelete: Restrict)
+
+  @@index([jobPriceVersionId])
+  @@map("price_component")
+}
+
+model Candidate {
+  id            Int                            @id @default(autoincrement())
+  candidateCode String                         @unique @map("candidate_code")
+  firstName     String                         @map("first_name")
+  lastName      String                         @map("last_name")
+  dateOfBirth   DateTime?                      @map("date_of_birth") @db.Date
+  phone         String
+  email         String?
+  address       String?
+  status        String                         @default("ACTIVE")
+  createdAt     DateTime                       @default(now()) @map("created_at") @db.Timestamptz(3)
+  applications  Application[]
+  passports     CandidatePassport[]
+  documents     CandidateDocument[]
+  documentUses  ApplicationCandidateDocument[]
+
+  @@index([phone])
+  @@map("candidate")
+}
+
+model ReferralPartner {
+  id           Int                 @id @default(autoincrement())
+  name         String
+  phone        String?
+  address      String?
+  status       String              @default("ACTIVE")
+  applications Application[]
+  commissions  PartnerCommission[]
+
+  @@map("referral_partner")
+}
+
+model StoredFile {
+  id                     Int                   @id @default(autoincrement())
+  storageKey             String                @unique @map("storage_key")
+  originalFileName       String                @map("original_file_name")
+  mimeType               String                @map("mime_type")
+  fileSize               BigInt                @map("file_size")
+  checksum               String?
+  uploadedById           Int                   @map("uploaded_by_id")
+  uploadedAt             DateTime              @default(now()) @map("uploaded_at") @db.Timestamptz(3)
+  uploader               User                  @relation("StoredFileUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  passports              CandidatePassport[]
+  candidateDocuments     CandidateDocument[]
+  applicationDocuments   ApplicationDocument[]
+  paymentReceipts        CandidatePayment[]    @relation("PaymentReceipt")
+  refundReceipts         RefundPayment[]       @relation("RefundReceipt")
+  companyExpenseReceipts CompanyExpense[]      @relation("CompanyExpenseReceipt")
+
+  @@map("stored_file")
+}
+
+model CandidatePassport {
+  id                   Int           @id @default(autoincrement())
+  candidateId          Int           @map("candidate_id")
+  storedFileId         Int           @map("stored_file_id")
+  passportNumberCipher String        @map("passport_number_cipher")
+  passportLookupHash   String        @unique @map("passport_lookup_hash")
+  issueDate            DateTime      @map("issue_date") @db.Date
+  expiryDate           DateTime      @map("expiry_date") @db.Date
+  isCurrent            Boolean       @default(false) @map("is_current")
+  candidate            Candidate     @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  storedFile           StoredFile    @relation(fields: [storedFileId], references: [id], onDelete: Restrict)
+  applications         Application[] @relation("ApplicationPassport")
+
+  @@unique([id, candidateId])
+  @@index([candidateId])
+  @@map("candidate_passport")
+}
+
+model CandidateDocument {
+  id              Int                            @id @default(autoincrement())
+  candidateId     Int                            @map("candidate_id")
+  storedFileId    Int                            @map("stored_file_id")
+  documentType    String                         @map("document_type")
+  versionNumber   Int                            @map("version_number")
+  isCurrent       Boolean                        @default(false) @map("is_current")
+  uploadedAt      DateTime                       @default(now()) @map("uploaded_at") @db.Timestamptz(3)
+  candidate       Candidate                      @relation(fields: [candidateId], references: [id], onDelete: Cascade)
+  storedFile      StoredFile                     @relation(fields: [storedFileId], references: [id], onDelete: Restrict)
+  applicationUses ApplicationCandidateDocument[] @relation("CandidateDocumentUse")
+
+  @@index([candidateId, documentType])
+  @@map("candidate_document")
+}
+
+model ApplicationCandidateDocument {
+  applicationId       Int               @map("application_id")
+  candidateDocumentId Int               @map("candidate_document_id")
+  purpose             String?
+  includedAt          DateTime          @default(now()) @map("included_at") @db.Timestamptz(3)
+  application         Application       @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  candidateDocument   CandidateDocument @relation("CandidateDocumentUse", fields: [candidateDocumentId], references: [id], onDelete: Restrict)
+  candidate           Candidate?        @relation(fields: [candidateId], references: [id])
+  candidateId         Int?              @map("candidate_id")
+
+  @@id([applicationId, candidateDocumentId])
+  @@map("application_candidate_document")
+}
+
+model Application {
+  id                   Int                            @id @default(autoincrement())
+  candidateId          Int                            @map("candidate_id")
+  referralPartnerId    Int?                           @map("referral_partner_id")
+  usedPassportId       Int?                           @map("used_passport_id")
+  selectedJobPostingId Int?                           @map("selected_job_posting_id")
+  priceVersionId       Int?                           @map("price_version_id")
+  applicationCode      String                         @unique @map("application_code")
+  sourceType           String                         @map("source_type")
+  status               String                         @default("ON_HOLD")
+  holdReason           String?                        @map("hold_reason")
+  agreedBaseAmount     Decimal?                       @map("agreed_base_amount") @db.Decimal(14, 2)
+  agreedTotalSnapshot  Decimal?                       @map("agreed_total_snapshot") @db.Decimal(14, 2)
+  currency             String                         @db.Char(3)
+  appliedAt            DateTime                       @default(now()) @map("applied_at") @db.Timestamptz(3)
+  closedAt             DateTime?                      @map("closed_at") @db.Timestamptz(3)
+  candidate            Candidate                      @relation(fields: [candidateId], references: [id], onDelete: Restrict)
+  referralPartner      ReferralPartner?               @relation(fields: [referralPartnerId], references: [id], onDelete: Restrict)
+  usedPassport         CandidatePassport?             @relation("ApplicationPassport", fields: [usedPassportId, candidateId], references: [id, candidateId], onDelete: Restrict)
+  selectedJobPosting   JobPosting?                    @relation("ApplicationSelectedPosting", fields: [selectedJobPostingId], references: [id], onDelete: Restrict)
+  priceVersion         JobPriceVersion?               @relation("ApplicationPriceVersion", fields: [priceVersionId], references: [id], onDelete: Restrict)
+  selectedPreference   ApplicationJobPreference?      @relation("ApplicationSelectedPreference", fields: [id, selectedJobPostingId], references: [applicationId, jobPostingId], onDelete: Restrict)
+  preferences          ApplicationJobPreference[]     @relation("ApplicationPreferences")
+  documentUses         ApplicationCandidateDocument[]
+  documents            ApplicationDocument[]
+  timelineEvents       ApplicationTimelineEvent[]
+  interviews           ApplicationInterview[]
+  deployment           ApplicationDeployment?
+  paymentPlan          ApplicationPaymentPlan?
+  payments             CandidatePayment[]
+  priceComponents      ApplicationPriceComponent[]
+  companyExpenses      CompanyExpense[]               @relation("CompanyExpenseApplication")
+  additionalCharges    ApplicationAdditionalCharge[]
+  settlement           ApplicationSettlement?
+  commission           PartnerCommission?             @relation("ApplicationCommission")
+
+  @@unique([id, selectedJobPostingId])
+  @@unique([id, candidateId])
+  @@unique([id, referralPartnerId])
+  @@index([candidateId])
+  @@index([status])
+  @@map("application")
+}
+
+model ApplicationJobPreference {
+  applicationId   Int          @map("application_id")
+  jobPostingId    Int          @map("job_posting_id")
+  preferenceOrder Int          @map("preference_order")
+  outcome         String?
+  addedAt         DateTime     @default(now()) @map("added_at") @db.Timestamptz(3)
+  application     Application  @relation("ApplicationPreferences", fields: [applicationId], references: [id], onDelete: Cascade)
+  jobPosting      JobPosting   @relation(fields: [jobPostingId], references: [id], onDelete: Restrict)
+  selectedFor     Application? @relation("ApplicationSelectedPreference")
+
+  @@id([applicationId, jobPostingId])
+  @@index([jobPostingId])
+  @@map("application_job_preference")
+}
+
+model ApplicationDocument {
+  id                 Int         @id @default(autoincrement())
+  applicationId      Int         @map("application_id")
+  storedFileId       Int         @map("stored_file_id")
+  documentType       String      @map("document_type")
+  documentNumber     String?     @map("document_number")
+  issueDate          DateTime?   @map("issue_date") @db.Date
+  expiryDate         DateTime?   @map("expiry_date") @db.Date
+  verificationStatus String      @default("PENDING") @map("verification_status")
+  versionNumber      Int         @map("version_number")
+  isCurrent          Boolean     @default(false) @map("is_current")
+  uploadedAt         DateTime    @default(now()) @map("uploaded_at") @db.Timestamptz(3)
+  application        Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  storedFile         StoredFile  @relation(fields: [storedFileId], references: [id], onDelete: Restrict)
+
+  @@index([applicationId, documentType])
+  @@map("application_document")
+}
+
+model ApplicationTimelineEvent {
+  id            Int         @id @default(autoincrement())
+  applicationId Int         @map("application_id")
+  performedById Int?        @map("performed_by_id")
+  eventType     String      @map("event_type")
+  title         String
+  description   String?
+  fromStatus    String?     @map("from_status")
+  toStatus      String?     @map("to_status")
+  occurredAt    DateTime    @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  performedBy   User?       @relation("TimelinePerformer", fields: [performedById], references: [id], onDelete: SetNull)
+
+  @@index([applicationId, occurredAt])
+  @@map("application_timeline_event")
+}
+
+model ApplicationInterview {
+  id            Int         @id @default(autoincrement())
+  applicationId Int         @map("application_id")
+  jobPostingId  Int?        @map("job_posting_id")
+  roundType     String      @map("round_type")
+  scheduledAt   DateTime?   @map("scheduled_at") @db.Timestamptz(3)
+  completedAt   DateTime?   @map("completed_at") @db.Timestamptz(3)
+  result        String?
+  notes         String?
+  recordedById  Int?        @map("recorded_by_id")
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  jobPosting    JobPosting? @relation(fields: [jobPostingId], references: [id], onDelete: Restrict)
+  recordedBy    User?       @relation("InterviewRecorder", fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@index([applicationId])
+  @@map("application_interview")
+}
+
+model ApplicationDeployment {
+  id              Int         @id @default(autoincrement())
+  applicationId   Int         @unique @map("application_id")
+  status          String      @default("PENDING")
+  sentToCompanyAt DateTime?   @map("sent_to_company_at") @db.Timestamptz(3)
+  sentTo          String?     @map("sent_to")
+  departedNepalAt DateTime?   @map("departed_nepal_at") @db.Timestamptz(3)
+  flightReference String?     @map("flight_reference")
+  arrivedAt       DateTime?   @map("arrived_at") @db.Timestamptz(3)
+  joinedCompanyAt DateTime?   @map("joined_company_at") @db.Timestamptz(3)
+  notes           String?
+  updatedById     Int?        @map("updated_by_id")
+  updatedAt       DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  application     Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  updatedBy       User?       @relation("DeploymentUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("application_deployment")
+}
+
+model PaymentPlanTemplate {
+  id               Int                      @id @default(autoincrement())
+  name             String
+  minTotalAmount   Decimal?                 @map("min_total_amount") @db.Decimal(14, 2)
+  maxTotalAmount   Decimal?                 @map("max_total_amount") @db.Decimal(14, 2)
+  currency         String                   @db.Char(3)
+  status           String                   @default("DRAFT")
+  stages           PaymentPlanStage[]
+  applicationPlans ApplicationPaymentPlan[]
+
+  @@index([status])
+  @@map("payment_plan_template")
+}
+
+model PaymentPlanStage {
+  id                    Int                 @id @default(autoincrement())
+  paymentPlanTemplateId Int                 @map("payment_plan_template_id")
+  sequenceNumber        Int                 @map("sequence_number")
+  milestoneName         String              @map("milestone_name")
+  triggerEvent          String?             @map("trigger_event")
+  percentage            Decimal             @db.Decimal(5, 2)
+  template              PaymentPlanTemplate @relation(fields: [paymentPlanTemplateId], references: [id], onDelete: Cascade)
+
+  @@unique([paymentPlanTemplateId, sequenceNumber])
+  @@map("payment_plan_stage")
+}
+
+model ApplicationPaymentPlan {
+  id                    Int                      @id @default(autoincrement())
+  applicationId         Int                      @unique @map("application_id")
+  paymentPlanTemplateId Int                      @map("payment_plan_template_id")
+  agreedAmountSnapshot  Decimal                  @map("agreed_amount_snapshot") @db.Decimal(14, 2)
+  currency              String                   @db.Char(3)
+  createdAt             DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  application           Application              @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  template              PaymentPlanTemplate      @relation(fields: [paymentPlanTemplateId], references: [id], onDelete: Restrict)
+  installments          ApplicationInstallment[]
+
+  @@map("application_payment_plan")
+}
+
+model ApplicationInstallment {
+  id                       Int                    @id @default(autoincrement())
+  applicationPaymentPlanId Int                    @map("application_payment_plan_id")
+  sequenceNumber           Int                    @map("sequence_number")
+  milestoneNameSnapshot    String                 @map("milestone_name_snapshot")
+  triggerEventSnapshot     String?                @map("trigger_event_snapshot")
+  percentageSnapshot       Decimal                @map("percentage_snapshot") @db.Decimal(5, 2)
+  amountDue                Decimal                @map("amount_due") @db.Decimal(14, 2)
+  triggeredAt              DateTime?              @map("triggered_at") @db.Timestamptz(3)
+  dueDate                  DateTime?              @map("due_date") @db.Date
+  status                   String                 @default("PENDING")
+  paymentPlan              ApplicationPaymentPlan @relation(fields: [applicationPaymentPlanId], references: [id], onDelete: Cascade)
+  allocations              PaymentAllocation[]    @relation("AllocationInstallment")
+
+  @@unique([applicationPaymentPlanId, sequenceNumber])
+  @@map("application_installment")
+}
+
+model CandidatePayment {
+  id                   Int                 @id @default(autoincrement())
+  applicationId        Int                 @map("application_id")
+  amountReceived       Decimal             @map("amount_received") @db.Decimal(14, 2)
+  currency             String              @db.Char(3)
+  paymentMethod        String?             @map("payment_method")
+  transactionReference String?             @map("transaction_reference")
+  receivedAt           DateTime            @default(now()) @map("received_at") @db.Timestamptz(3)
+  receivedById         Int?                @map("received_by_id")
+  receiptFileId        Int?                @map("receipt_file_id")
+  application          Application         @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  allocations          PaymentAllocation[] @relation("PaymentAllocationReceipt")
+  receivedBy           User?               @relation("PaymentRecorder", fields: [receivedById], references: [id], onDelete: SetNull)
+  receiptFile          StoredFile?         @relation("PaymentReceipt", fields: [receiptFileId], references: [id], onDelete: Restrict)
+
+  @@index([applicationId])
+  @@map("candidate_payment")
+}
+
+model PaymentAllocation {
+  id                 Int                          @id @default(autoincrement())
+  candidatePaymentId Int                          @map("candidate_payment_id")
+  installmentId      Int?                         @map("installment_id")
+  additionalChargeId Int?                         @map("additional_charge_id")
+  amount             Decimal                      @db.Decimal(14, 2)
+  createdAt          DateTime                     @default(now()) @map("created_at") @db.Timestamptz(3)
+  payment            CandidatePayment             @relation("PaymentAllocationReceipt", fields: [candidatePaymentId], references: [id], onDelete: Cascade)
+  installment        ApplicationInstallment?      @relation("AllocationInstallment", fields: [installmentId], references: [id], onDelete: Restrict)
+  additionalCharge   ApplicationAdditionalCharge? @relation("AllocationCharge", fields: [additionalChargeId], references: [id], onDelete: Restrict)
+
+  @@index([candidatePaymentId])
+  @@index([installmentId])
+  @@index([additionalChargeId])
+  @@map("payment_allocation")
+}
+
+model ApplicationPriceComponent {
+  id            Int         @id @default(autoincrement())
+  applicationId Int         @map("application_id")
+  componentName String      @map("component_name")
+  amount        Decimal     @db.Decimal(14, 2)
+  currency      String      @db.Char(3)
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId])
+  @@map("application_price_component")
+}
+
+model ApplicationAdditionalCharge {
+  id               Int                 @id @default(autoincrement())
+  applicationId    Int                 @map("application_id")
+  companyExpenseId Int?                @map("company_expense_id")
+  description      String
+  amount           Decimal             @db.Decimal(14, 2)
+  currency         String              @db.Char(3)
+  status           String              @default("PENDING")
+  chargedAt        DateTime            @default(now()) @map("charged_at") @db.Timestamptz(3)
+  application      Application         @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  expense          CompanyExpense?     @relation("ChargeExpense", fields: [companyExpenseId], references: [id], onDelete: SetNull)
+  allocations      PaymentAllocation[] @relation("AllocationCharge")
+
+  @@index([applicationId])
+  @@index([companyExpenseId])
+  @@map("application_additional_charge")
+}
+
+model ApplicationSettlement {
+  id                    Int              @id @default(autoincrement())
+  applicationId         Int              @unique @map("application_id")
+  reason                String
+  totalReceivedSnapshot Decimal          @map("total_received_snapshot") @db.Decimal(14, 2)
+  totalDeductions       Decimal          @map("total_deductions") @db.Decimal(14, 2)
+  refundDue             Decimal          @map("refund_due") @db.Decimal(14, 2)
+  currency              String           @db.Char(3)
+  status                String           @default("DRAFT")
+  calculatedAt          DateTime         @default(now()) @map("calculated_at") @db.Timestamptz(3)
+  recordedById          Int?             @map("recorded_by_id")
+  application           Application      @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  recordedBy            User?            @relation("SettlementRecorder", fields: [recordedById], references: [id], onDelete: SetNull)
+  lines                 SettlementLine[]
+  refunds               RefundPayment[]
+
+  @@map("application_settlement")
+}
+
+model SettlementLine {
+  id               Int                   @id @default(autoincrement())
+  settlementId     Int                   @map("settlement_id")
+  companyExpenseId Int?                  @map("company_expense_id")
+  deductionType    String                @map("deduction_type")
+  description      String
+  retainedAmount   Decimal               @map("retained_amount") @db.Decimal(14, 2)
+  currency         String                @db.Char(3)
+  settlement       ApplicationSettlement @relation(fields: [settlementId], references: [id], onDelete: Cascade)
+  expense          CompanyExpense?       @relation("SettlementExpense", fields: [companyExpenseId], references: [id], onDelete: SetNull)
+
+  @@index([settlementId])
+  @@index([companyExpenseId])
+  @@map("settlement_line")
+}
+
+model RefundPayment {
+  id                   Int                   @id @default(autoincrement())
+  settlementId         Int                   @map("settlement_id")
+  amountRefunded       Decimal               @map("amount_refunded") @db.Decimal(14, 2)
+  currency             String                @db.Char(3)
+  paymentMethod        String?               @map("payment_method")
+  transactionReference String?               @map("transaction_reference")
+  refundedAt           DateTime              @default(now()) @map("refunded_at") @db.Timestamptz(3)
+  paidById             Int?                  @map("paid_by_id")
+  receiptFileId        Int?                  @map("receipt_file_id")
+  settlement           ApplicationSettlement @relation(fields: [settlementId], references: [id], onDelete: Restrict)
+  paidBy               User?                 @relation("RefundPayer", fields: [paidById], references: [id], onDelete: SetNull)
+  receiptFile          StoredFile?           @relation("RefundReceipt", fields: [receiptFileId], references: [id], onDelete: Restrict)
+
+  @@index([settlementId])
+  @@map("refund_payment")
+}
+
+model PartnerCommission {
+  id                Int                 @id @default(autoincrement())
+  applicationId     Int                 @unique @map("application_id")
+  referralPartnerId Int                 @map("referral_partner_id")
+  agreedAmount      Decimal             @map("agreed_amount") @db.Decimal(14, 2)
+  currency          String              @db.Char(3)
+  status            String              @default("PENDING")
+  notes             String?
+  setAt             DateTime            @default(now()) @map("set_at") @db.Timestamptz(3)
+  application       Application         @relation("ApplicationCommission", fields: [applicationId, referralPartnerId], references: [id, referralPartnerId], onDelete: Cascade)
+  partner           ReferralPartner     @relation(fields: [referralPartnerId], references: [id], onDelete: Restrict)
+  payments          CommissionPayment[]
+
+  @@unique([applicationId, referralPartnerId])
+  @@map("partner_commission")
+}
+
+model CommissionPayment {
+  id                   Int               @id @default(autoincrement())
+  commissionId         Int               @map("commission_id")
+  amountPaid           Decimal           @map("amount_paid") @db.Decimal(14, 2)
+  currency             String            @db.Char(3)
+  paymentMethod        String?           @map("payment_method")
+  transactionReference String?           @map("transaction_reference")
+  paidAt               DateTime          @default(now()) @map("paid_at") @db.Timestamptz(3)
+  paidById             Int?              @map("paid_by_id")
+  commission           PartnerCommission @relation(fields: [commissionId], references: [id], onDelete: Cascade)
+  paidBy               User?             @relation("CommissionPayer", fields: [paidById], references: [id], onDelete: SetNull)
+
+  @@index([commissionId])
+  @@map("commission_payment")
+}
+
+model ExpenseCategory {
+  id               Int                  @id @default(autoincrement())
+  parentCategoryId Int?                 @map("parent_category_id")
+  name             String
+  scope            ExpenseCategoryScope
+  description      String?
+  active           Boolean              @default(true)
+  parent           ExpenseCategory?     @relation("ExpenseCategoryTree", fields: [parentCategoryId], references: [id], onDelete: Restrict)
+  children         ExpenseCategory[]    @relation("ExpenseCategoryTree")
+  companyExpenses  CompanyExpense[]     @relation("CompanyExpenseCategory")
+
+  @@unique([parentCategoryId, name])
+  @@index([parentCategoryId])
+  @@map("expense_category")
+}
+
+model CompanyExpense {
+  id                Int                           @id @default(autoincrement())
+  applicationId     Int?                          @map("application_id")
+  expenseCategoryId Int                           @map("expense_category_id")
+  description       String
+  payee             String?
+  amount            Decimal                       @db.Decimal(14, 2)
+  currency          String                        @db.Char(3)
+  expenseDate       DateTime                      @map("expense_date") @db.Date
+  expenseFrequency  String?                       @map("expense_frequency")
+  paymentStatus     String                        @map("payment_status")
+  paidAt            DateTime?                     @map("paid_at") @db.Date
+  paymentMethod     String?                       @map("payment_method")
+  reference         String?
+  receiptFileId     Int?                          @map("receipt_file_id")
+  recordedById      Int?                          @map("recorded_by_id")
+  application       Application?                  @relation("CompanyExpenseApplication", fields: [applicationId], references: [id], onDelete: SetNull)
+  category          ExpenseCategory               @relation("CompanyExpenseCategory", fields: [expenseCategoryId], references: [id], onDelete: Restrict)
+  receiptFile       StoredFile?                   @relation("CompanyExpenseReceipt", fields: [receiptFileId], references: [id], onDelete: Restrict)
+  recordedBy        User?                         @relation("CompanyExpenseRecorder", fields: [recordedById], references: [id], onDelete: SetNull)
+  additionalCharges ApplicationAdditionalCharge[] @relation("ChargeExpense")
+  settlementLines   SettlementLine[]              @relation("SettlementExpense")
+
+  @@index([applicationId])
+  @@index([expenseDate])
+  @@map("company_expense")
+}
