@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { Button } from '../components/Button';
@@ -141,7 +141,7 @@ function outcomeClass(interview: Interview) {
   return 'bg-surface text-muted';
 }
 
-function FieldLabel({ children }: { children: React.ReactNode }) {
+function FieldLabel({ children }: { children: ReactNode }) {
   return <span className="title-4">{children}</span>;
 }
 
@@ -155,7 +155,7 @@ export default function InterviewsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
-  const [scheduleDate, setScheduleDate] = useState('');
+  const [scheduleDate, setScheduleDate] = useState<string | null>(null);
   const [editing, setEditing] = useState<Interview | null>(null);
 
   const days = useMemo(() => calendarDays(month), [month]);
@@ -300,7 +300,7 @@ export default function InterviewsPage() {
         {query && <button type="button" onClick={() => { setQuery(''); setQueryInput(''); }} className="caption-4 text-primary underline-offset-2 hover:underline">Clear search</button>}
       </div>
 
-      {scheduleDate !== '' && <ScheduleDialog date={scheduleDate} onClose={() => setScheduleDate('')} onSaved={() => { setScheduleDate(''); refresh(); }} />}
+      {scheduleDate !== null && <ScheduleDialog date={scheduleDate} onClose={() => setScheduleDate(null)} onSaved={() => { setScheduleDate(null); refresh(); }} />}
       {editing && <UpdateInterviewDialog interview={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh(); }} />}
     </div>
   );
