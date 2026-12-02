@@ -304,7 +304,8 @@ export type DetailCfg = {
 };
 
 export function DetailPage({ cfg }: { cfg: DetailCfg }): JSX.Element {
-  const { id } = useParams();
+  const { id: routeId, companyId } = useParams();
+  const id = routeId ?? companyId;
   const navigate = useNavigate();
   const { can } = useAuth();
   const { data, loading, error, reload } = useOne<any>(cfg.resource, id);

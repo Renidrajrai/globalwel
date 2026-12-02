@@ -107,7 +107,7 @@ function AgencyCompanies({ agencyId }: { agencyId: string }): JSX.Element {
   const rows = links.data.filter((row) => row.status === 'ACTIVE' && !row.endedAt);
   return <section>
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><div><h2 className="title-2">Companies</h2><p className="body-6 mt-1 text-muted">Companies connected to this agency and the dates of each relationship.</p></div><Button onClick={() => setDialog(true)}>+ Add company</Button></div>
-    {links.loading ? <SkeletonRows rows={4}/> : links.error ? <ErrorState message={links.error} retry={links.reload}/> : !rows.length ? <div><EmptyState title="No companies are currently linked to this agency." hint="Link a company already in your system or create a reusable company record."/><Button onClick={() => setDialog(true)}>Add company</Button></div> : <div className="w-full overflow-x-auto rounded-xl border border-line"><table className="data-table min-w-[48rem]"><thead><tr>{['Company','Started','Ended','Status','Notes','Actions'].map((h) => <th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{rows.map((row) => <tr key={row.id} className="border-t border-line"><td className="body-6 p-3"><Link className="text-primary underline-offset-2 hover:underline" to={`/companies/${row.companyId}`}>{row.company?.name || '—'}</Link></td><td className="body-6 p-3">{displayDate(row.startedAt,true)}</td><td className="body-6 p-3">{row.endedAt ? displayDate(row.endedAt,true) : '—'}</td><td className="body-6 p-3"><StatusBadge value={row.status}/></td><td className="body-6 p-3">{row.notes || '—'}</td><td className="p-3"><Button size="sm" variant="secondary" onClick={() => setEditing(row)}>Edit relationship</Button></td></tr>)}</tbody></table></div>}
+    {links.loading ? <SkeletonRows rows={4}/> : links.error ? <ErrorState message={links.error} retry={links.reload}/> : !rows.length ? <div><EmptyState title="No companies are currently linked to this agency." hint="Link a company already in your system or create a reusable company record."/><Button onClick={() => setDialog(true)}>Add company</Button></div> : <div className="w-full overflow-x-auto rounded-xl border border-line"><table className="data-table min-w-[48rem]"><thead><tr>{['Company','Started','Ended','Status','Notes','Actions'].map((h) => <th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{rows.map((row) => <tr key={row.id} className="border-t border-line"><td className="body-6 p-3"><Link className="text-primary underline-offset-2 hover:underline" to={`/agencies/${agencyId}/companies/${row.companyId}`}>{row.company?.name || '—'}</Link></td><td className="body-6 p-3">{displayDate(row.startedAt,true)}</td><td className="body-6 p-3">{row.endedAt ? displayDate(row.endedAt,true) : '—'}</td><td className="body-6 p-3"><StatusBadge value={row.status}/></td><td className="body-6 p-3">{row.notes || '—'}</td><td className="p-3"><Button size="sm" variant="secondary" onClick={() => setEditing(row)}>Edit relationship</Button></td></tr>)}</tbody></table></div>}
     {dialog && <AgencyCompanyDialog agencyId={agencyId} onClose={() => setDialog(false)} onSaved={() => { setDialog(false); links.reload(); }}/>}
     {editing && <FormDialog open form={{title:'Edit relationship',path:`/catalogue/links/${editing.id}`,method:'PATCH',fields:linkFields}} initial={linkInitial(editing)} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); links.reload(); }}/>}
   </section>;
@@ -245,10 +245,11 @@ export function AgenciesPage(): JSX.Element {
 }
 
 function CompanyDetail(): JSX.Element {
-  const { id = '' } = useParams();
+  const { id: routeId, companyId, agencyId } = useParams();
+  const id = companyId ?? routeId ?? '';
   const countries = useResource<any>('countries', {}, 1, 200);
   const countryName = (countryId: any) => countries.data.find((row) => String(row.id) === String(countryId))?.name || '—';
-  return <DetailPage cfg={{ resource: 'companies', title: (row) => row.name, hint: (row) => `Company · ${countryName(row.countryId)}`, fields: [
+  return <DetailPage cfg={{ resource: 'companies', ...(agencyId ? { backLink: { to: `/agencies/${agencyId}`, label: 'Back to Agency' } } : {}), title: (row) => row.name, hint: (row) => `Company · ${countryName(row.countryId)}`, fields: [
     { label: 'Country', value: (row) => countryName(row.countryId) },
     { label: 'Contact person', value: (row) => row.contactName || 'None' },
     { label: 'Phone', value: (row) => row.phone || 'None' },
@@ -267,12 +268,12 @@ function CompanyDetail(): JSX.Element {
 
 export function CompaniesPage(): JSX.Element {
   const { can } = useAuth();
-  const { id } = useParams();
+  const { id, companyId } = useParams();
   const countries = useResource<any>('countries', {}, 1, 200);
   const canManage = can('CEO', 'STAFF');
   const countryName = (countryId: any) => countries.data.find((row) => String(row.id) === String(countryId))?.name || '—';
   if (!canManage) return <EmptyState title="You do not have access to this page." />;
-  if (id) return <CompanyDetail />;
+  if (id || companyId) return <CompanyDetail />;
   return <div><PageHeader title="Companies" hint="Manage companies and their overseas agency links." />
     <ListPage cfg={{ title: 'Companies', resource: 'companies', wideSearch: true, embedded: true, columns: [
       { header: 'Company', cell: (row: any) => row.name },

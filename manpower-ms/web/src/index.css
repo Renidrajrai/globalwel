@@ -22,6 +22,7 @@
   --on-primary: #ffffff;
   --danger: #b42318;
   --table-heading: #5f7853;
+  --table-heading-bg: #dce7d5;
   --table-row: #fffdf8;
   --table-row-alt: #f4f7f0;
   --table-hover: #eaf0e5;
@@ -36,6 +37,7 @@
   --dark-on-primary: #ffffff;
   --dark-danger: #f97066;
   --dark-table-heading: #b7d2aa;
+  --dark-table-heading-bg: #293526;
   --dark-table-row: #1f1f1f;
   --dark-table-row-alt: #222a20;
 }
@@ -52,6 +54,7 @@
   --on-primary: var(--dark-on-primary);
   --danger: var(--dark-danger);
   --table-heading: var(--dark-table-heading);
+  --table-heading-bg: var(--dark-table-heading-bg);
   --table-row: var(--dark-table-row);
   --table-row-alt: var(--dark-table-row-alt);
   --table-hover: var(--dark-soft-matcha);
@@ -76,10 +79,8 @@
     border-collapse: collapse;
     text-align: left;
   }
-  .data-table thead {
-    background-color: var(--surface);
-  }
   .data-table th {
+    background-color: var(--table-heading-bg);
     padding: 0.625rem 0.75rem;
     color: var(--table-heading);
     font-size: 0.8125rem;

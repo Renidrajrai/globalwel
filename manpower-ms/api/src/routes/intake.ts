@@ -173,6 +173,7 @@ const applicationBody = z.object({
   sourceType: z.string().trim().min(2).max(30).default('DIRECT'),
   referralPartnerId: z.preprocess((value) => value || null, int.nullable()),
   usedPassportId: z.preprocess((value) => value || null, int.nullable()),
+  noPassport: z.boolean().default(false),
   currency,
   preferences: z.array(z.object({
     jobPostingId: int,
@@ -183,6 +184,8 @@ const applicationBody = z.object({
 
 intakeRouter.post('/applications', h(async (req, res) => {
   const body = parse(applicationBody, req.body);
+  if (body.noPassport && body.usedPassportId !== null)
+    throw new HttpError(400, 'Choose either a passport or No passport, not both.', { usedPassportId: 'Contradictory selection.' });
   const candidate = await prisma.candidate.findUnique({ where: { id: body.candidateId }, select: { id: true } });
   if (!candidate) throw new HttpError(404, 'Candidate not found.');
   const postingIds = [...new Set(body.preferences.map((item) => item.jobPostingId))];
@@ -199,7 +202,9 @@ intakeRouter.post('/applications', h(async (req, res) => {
     const passport = await prisma.candidatePassport.findFirst({ where: { id: body.usedPassportId, candidateId: body.candidateId }, select: { id: true } });
     if (!passport) throw new HttpError(400, 'Passport does not belong to this candidate.', { usedPassportId: 'Invalid.' });
   }
-  const passportId = body.usedPassportId ?? (await prisma.candidatePassport.findFirst({ where: { candidateId: body.candidateId, isCurrent: true }, select: { id: true } }))?.id ?? null;
+  const passportId = body.noPassport
+    ? null
+    : body.usedPassportId ?? (await prisma.candidatePassport.findFirst({ where: { candidateId: body.candidateId, isCurrent: true }, select: { id: true } }))?.id ?? null;
   const application = await prisma.$transaction(async (tx) => {
     const row = await tx.application.create({ data: {
       candidateId: body.candidateId,

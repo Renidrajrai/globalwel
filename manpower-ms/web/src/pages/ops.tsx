@@ -106,7 +106,7 @@ function DocumentPreview({ fileId, title, onClose }: { fileId: number; title: st
   }, [fileId]);
   return <Dialog title={title} onClose={onClose}>
     <div className="mt-4 grid min-h-64 place-items-center rounded-xl border border-line bg-surface p-3">
-      {busy ? <p className="body-6 text-muted">Loading secure preview…</p> : error ? <p role="alert" className="body-6 text-danger">{error}</p> : file?.mimeType.startsWith('image/') ? <img src={file.url} alt={title} className="max-h-[70vh] max-w-full rounded-lg object-contain" /> : file?.mimeType === 'application/pdf' ? <iframe title={title} src={file.url} className="h-[70vh] w-full rounded-lg bg-white" /> : <div className="text-center"><div className="text-4xl" aria-hidden="true">▤</div><p className="title-4 mt-2">{file?.fileName || title}</p><p className="body-6 mt-1 text-muted">Preview is not available for this file type.</p></div>}
+      {busy ? <p className="body-6 text-muted">Loading secure preview…</p> : error ? <p role="alert" className="body-6 text-danger">{error}</p> : file?.mimeType.startsWith('image/') ? <img src={file.url} alt={title} className="max-h-[70vh] max-w-full rounded-lg object-contain" /> : file?.mimeType === 'application/pdf' ? <iframe title={title} src={file.url} className="h-[70vh] w-full rounded-lg bg-white" /> : <div className="text-center"><p className="text-sm font-medium text-muted">File</p><p className="title-4 mt-2">{file?.fileName || title}</p><p className="body-6 mt-1 text-muted">Preview is not available for this file type.</p></div>}
     </div>
     <div className="mt-3 flex justify-end gap-2"><Button variant="secondary" onClick={() => void downloadFile(fileId, file?.fileName || title).catch((err) => setError(errorText(err)))}>Download original</Button><Button variant="ghost" onClick={onClose}>Close</Button></div>
   </Dialog>;
@@ -634,7 +634,15 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
   const { data, loading, error, reload } = useApiData<any>(`/intake/applications/${id}`);
   const { data: summary, reload: reloadSummary } = useApiData<any>(`/finance/application/${id}`);
   const { data: referralPartner } = useOne<any>('referral-partners', data?.referralPartnerId ? String(data.referralPartnerId) : undefined);
-  const [tab, setTab] = useState(() => searchParams.get('tab') || 'overview');
+
+  const [tab, setTab] = useState(() => {
+    const requested = searchParams.get('tab');
+    if (requested === 'documents') return 'documents';
+    if (['interviews', 'deployment', 'recruitment'].includes(requested ?? '')) return 'recruitment';
+    if (['finance', 'settlement', 'commission'].includes(requested ?? '')) return 'finance';
+    return 'overview';
+  });
+
   const [statusOpen, setStatusOpen] = useState(false);
   const [postingOpen, setPostingOpen] = useState(false);
   const [documentOpen, setDocumentOpen] = useState(false);
@@ -660,22 +668,22 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
   const documentSummary = documentProgress(data);
   const documents: any[] = documentSummary.documents;
   const interviews: any[] = data.interviews ?? [];
-  const timeline: any[] = data.timelineEvents ?? [];
-  const nextInterview = interviews.filter((item) => item.scheduledAt && !item.completedAt && new Date(item.scheduledAt).getTime() >= Date.now()).sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime())[0];
-  const latestCompletedInterview = interviews.filter((item) => item.completedAt).sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime())[0];
-  const approvedCharges = charges.filter((item) => ['APPROVED', 'PAID'].includes(item.status) && item.currency === data.currency);
-  const approvedChargeTotal = approvedCharges.reduce((total, item) => total + Number(item.amount), 0);
+
+  const nextInterview = interviews
+    .filter((item) => item.scheduledAt && !item.completedAt && new Date(item.scheduledAt).getTime() >= Date.now())
+    .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime())[0];
+  const latestCompletedInterview = interviews
+    .filter((item) => item.completedAt)
+    .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime())[0];
   const refundsPaid = (data.settlement?.refunds ?? []).reduce((total: number, item: any) => total + centsOf(item.amountRefunded), 0);
   const refundRemaining = Math.max(centsOf(data.settlement?.refundDue) - refundsPaid, 0);
   const postingLabel = (postingId: any) => preferences.find((item) => item.jobPostingId === postingId)?.jobPosting?.jobTitle?.name || '—';
+
   const tabs = [
     { key: 'overview', label: 'Overview' },
     { key: 'documents', label: 'Documents' },
-    { key: 'timeline', label: 'Timeline' },
-    { key: 'interviews', label: 'Interviews' },
-    { key: 'deployment', label: 'Deployment' },
+    { key: 'recruitment', label: 'Recruitment' },
     { key: 'finance', label: 'Finance' },
-    ...(isCeo ? [{ key: 'settlement', label: 'Settlement & refunds' }, { key: 'commission', label: 'Commission' }] : []),
   ];
   const active = tabs.find((item) => item.key === tab) ?? tabs[0];
 
@@ -695,6 +703,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
     try {
       await api(`/finance/settlements/${settlementId}/approve`, { method: 'POST' });
       reload();
+      reloadSummary();
     } catch (err) {
       setActionError(errorText(err));
     }
@@ -702,259 +711,480 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
 
   return (
     <div className="min-w-0">
-      {workspace && <Link className="caption-4 mb-3 inline-flex text-muted hover:text-fg" to={`/applications/${id}`}>← Back to application overview</Link>}
+      {workspace && (
+        <Link className="caption-4 mb-3 inline-flex text-muted hover:text-fg" to={`/applications/${id}`}>
+          Back to application overview
+        </Link>
+      )}
+
       <PageHeader
         title={data.applicationCode}
         hint={`${candidateName(data.candidate)} · ${data.status.replaceAll('_', ' ')}`}
-        actions={workspace ? undefined : <div className="flex flex-wrap gap-2"><Button variant="secondary" onClick={() => navigate(`/applications/${id}/stats`)}>Application stats</Button><Button onClick={() => setStatusOpen(true)}>Change status</Button></div>}
+        actions={workspace ? undefined : (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => navigate(`/applications/${id}/stats`)}>Application stats</Button>
+            <Button onClick={() => setStatusOpen(true)}>Change status</Button>
+          </div>
+        )}
       />
+
       {actionError && <p role="alert" className="body-6 mb-4 text-danger">{actionError}</p>}
-      {!workspace && <div className="mt-5 grid gap-4 xl:grid-cols-2">
-        <section className="rounded-xl border border-line bg-surface p-4"><h2 className="title-3">Applicant</h2><dl className="mt-3 grid gap-x-5 sm:grid-cols-2">{[
-          ['Candidate', <Link className="text-primary underline-offset-2 hover:underline" to={`/candidates/${data.candidateId}`}>{candidateName(data.candidate)}</Link>],
-          ['Application code', data.applicationCode], ['Status', <StatusBadge value={data.status} />], ['Applied', dateTime(data.appliedAt)],
-          ['Passport expiry', data.usedPassport ? dateOnly(data.usedPassport.expiryDate) : 'No passport selected'], ['Source', data.sourceType],
-          ...(data.sourceType === 'REFERRED' ? [['Referred by', referralPartner?.name || '—']] : []),
-        ].map(([label, value]) => <div key={String(label)} className="border-b border-line py-2"><dt className="caption-5 text-muted">{label}</dt><dd className="body-5 mt-1">{value}</dd></div>)}</dl>{data.holdReason && <p className="body-6 mt-3 text-muted">Hold reason: {data.holdReason}</p>}</section>
-        <section className="rounded-xl border border-line bg-surface p-4"><h2 className="title-3">Recruitment progress</h2><dl className="mt-3 grid gap-3 sm:grid-cols-2"><div><dt className="caption-5 text-muted">Current stage</dt><dd className="body-5 mt-1">{data.deployment?.status || data.status.replaceAll('_', ' ')}</dd></div><div><dt className="caption-5 text-muted">Documents</dt><dd className="body-5 mt-1">{documentSummary.complete} completed · {documentSummary.outstanding} outstanding</dd></div><div><dt className="caption-5 text-muted">Interview</dt><dd className="body-5 mt-1">{nextInterview ? `Next: ${nextInterview.roundType} · ${dateTime(nextInterview.scheduledAt)}` : latestCompletedInterview ? `Last result: ${latestCompletedInterview.result || 'Completed'}` : 'No interview scheduled'}</dd></div><div><dt className="caption-5 text-muted">Deployment</dt><dd className="body-5 mt-1">{data.deployment?.status || 'Not started'}</dd></div></dl><Link className="body-6 mt-4 inline-flex text-primary underline-offset-2 hover:underline" to={`/applications/${id}/stats`}>Open application workspace →</Link></section>
-        <section className="rounded-xl border border-line bg-surface p-4"><h2 className="title-3">Job and agreed price</h2><p className="body-5 mt-3">{data.selectedJobPosting?.jobTitle?.name || 'Job not selected'}</p>{data.selectedJobPosting?.demand?.link && <p className="caption-5 mt-1 text-muted">{data.selectedJobPosting.demand.link.company?.name} · {data.selectedJobPosting.demand.link.agency?.name}</p>}<dl className="mt-3 grid gap-3 sm:grid-cols-2"><div><dt className="caption-5 text-muted">Base job price</dt><dd className="title-3 mt-1"><Money amount={data.agreedBaseAmount} currency={data.currency} /></dd></div><div><dt className="caption-5 text-muted">Total payable</dt><dd className="title-3 mt-1"><Money amount={summary?.totalPayable ?? data.agreedTotalSnapshot} currency={data.currency} /></dd></div></dl>{(data.priceComponents ?? []).length > 0 && <ul className="mt-3 space-y-1 border-t border-line pt-3">{data.priceComponents.map((item: any) => <li key={item.id} className="body-6 flex justify-between gap-3"><span>{item.componentName}</span><Money amount={item.amount} currency={item.currency} /></li>)}</ul>}</section>
-        <section className="rounded-xl border border-line bg-surface p-4"><h2 className="title-3">Additional charges</h2>{charges.length ? <ul className="mt-3 divide-y divide-line">{charges.map((charge) => <li key={charge.id} className="flex justify-between gap-3 py-2"><span className="body-6">{charge.description} <span className="caption-5 text-muted">· {charge.status.toLowerCase()}</span></span><Money amount={charge.amount} currency={charge.currency} /></li>)}</ul> : <p className="body-6 mt-3 text-muted">No additional charges.</p>}<div className="mt-3 border-t border-line pt-3"><div className="flex justify-between gap-3"><span className="body-6">Approved charge total</span><Money amount={summary?.additionalCharges ?? approvedChargeTotal} currency={data.currency} /></div></div><Link className="body-6 mt-3 inline-flex text-primary underline-offset-2 hover:underline" to={`/applications/${id}/stats?tab=finance`}>View Finance →</Link></section>
-      </div>}
-      {workspace && <section className="mt-5" aria-label={active.label}>
-        <Tabs tabs={tabs} value={active.key} onChange={(next) => { setTab(next); navigate(`/applications/${id}/stats?tab=${encodeURIComponent(next)}`, { replace: true }); }} />
-        <TabPanel label={active.label}>
-          {active.key === 'overview' && (
-            <div className="grid gap-4 md:grid-cols-2">
-              <section className="rounded-xl border border-line p-4"><div className="flex items-center justify-between gap-3"><h2 className="title-3">Application details</h2>{!data.selectedJobPostingId && <Button size="sm" onClick={() => setPostingOpen(true)}>Select posting</Button>}</div><dl className="mt-3 grid gap-3 sm:grid-cols-2"><div><dt className="caption-5 text-muted">Candidate</dt><dd className="body-5 mt-1"><Link className="underline" to={`/candidates/${data.candidateId}`}>{candidateName(data.candidate)}</Link></dd></div><div><dt className="caption-5 text-muted">Source</dt><dd className="body-5 mt-1">{data.sourceType === 'REFERRED' ? `Referred by ${referralPartner?.name || '—'}` : 'Direct'}</dd></div><div><dt className="caption-5 text-muted">Applied</dt><dd className="body-5 mt-1">{dateTime(data.appliedAt)}</dd></div><div><dt className="caption-5 text-muted">Passport expires</dt><dd className="body-5 mt-1">{data.usedPassport ? dateOnly(data.usedPassport.expiryDate) : '—'}</dd></div><div><dt className="caption-5 text-muted">Selected job</dt><dd className="body-5 mt-1">{data.selectedJobPosting?.jobTitle?.name || 'Not selected'}</dd></div><div><dt className="caption-5 text-muted">Company · Agency</dt><dd className="body-5 mt-1">{data.selectedJobPosting?.demand?.link?.company?.name || '—'} · {data.selectedJobPosting?.demand?.link?.agency?.name || '—'}</dd></div></dl></section>
-              <section className="rounded-xl border border-line p-4"><h2 className="title-3">Agreed price and charges</h2><dl className="mt-3 space-y-2"><div className="flex justify-between gap-3"><dt className="body-6">Base job price</dt><dd className="title-4"><Money amount={data.agreedBaseAmount} currency={data.currency} /></dd></div><div className="flex justify-between gap-3"><dt className="body-6">Approved additional charges</dt><dd className="title-4"><Money amount={summary?.additionalCharges ?? 0} currency={data.currency} /></dd></div><div className="flex justify-between gap-3 border-t border-line pt-2"><dt className="title-4">Total payable</dt><dd className="title-4"><Money amount={summary?.totalPayable ?? data.agreedTotalSnapshot} currency={data.currency} /></dd></div></dl><ul className="mt-3 divide-y divide-line">{charges.map((charge: any) => <li key={charge.id} className="flex justify-between gap-3 py-2"><span className="body-6">{charge.description} · {charge.status.toLowerCase()}</span><Money amount={charge.amount} currency={charge.currency} /></li>)}</ul></section>
-              <section className="rounded-xl border border-line p-4"><h2 className="title-3">Document readiness</h2><p className="body-6 mt-2">{documentSummary.complete} required documents verified · {documentSummary.outstanding} outstanding</p><ul className="mt-3 grid gap-2 sm:grid-cols-2">{documentSummary.required.map((item) => { const doc = documents.find((entry) => entry.isCurrent && entry.documentType.toUpperCase().includes(item.type)); return <li key={item.type} className="body-6 flex justify-between gap-2 rounded-lg bg-surface px-3 py-2"><span>{item.label}</span><span className="text-muted">{doc ? doc.verificationStatus === 'VERIFIED' ? 'Verified' : doc.verificationStatus : 'Missing'}</span></li>; })}</ul><Link className="body-6 mt-3 inline-flex text-primary underline" to={`/applications/${id}/stats?tab=documents`}>Open documents →</Link></section>
-              <section className="rounded-xl border border-line p-4"><h2 className="title-3">Interview and deployment</h2><p className="body-6 mt-2">{nextInterview ? `Next interview: ${nextInterview.roundType} · ${dateTime(nextInterview.scheduledAt)}` : latestCompletedInterview ? `Latest interview: ${latestCompletedInterview.result || 'Completed'}` : 'No interview scheduled'}</p><p className="body-6 mt-2">Deployment: {data.deployment?.status || 'Not started'}</p><Link className="body-6 mt-3 inline-flex text-primary underline" to={`/applications/${id}/stats?tab=interviews`}>Open interviews →</Link></section>
-              <section className="rounded-xl border border-line p-4 md:col-span-2"><h2 className="title-3">Financial summary</h2><dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{[['Total payable', summary?.totalPayable], ['Received', summary?.received], ['Allocated to obligations', summary?.allocated], ['Remaining balance', summary?.outstanding]].map(([label, value]) => <div key={String(label)} className="border-b border-line pb-2"><dt className="caption-5 text-muted">{label}</dt><dd className="title-4 mt-1"><Money amount={value as string} currency={data.currency} /></dd></div>)}</dl><Link className="body-6 mt-3 inline-flex text-primary underline" to={`/applications/${id}/stats?tab=finance`}>Open Finance →</Link></section>
-              <section className="md:col-span-2"><div className="mb-3 flex items-center justify-between gap-2"><h2 className="title-3">Job preferences</h2></div>{preferences.length ? <DataTable headers={['Preference', 'Posting', 'Company', 'Agency', 'Outcome']} minWidth="min-w-[42rem]">{preferences.map((item: any) => <tr key={item.jobPostingId} className="border-t border-line"><td className="body-6 p-3">{item.preferenceOrder}</td><td className="body-6 p-3">{item.jobPosting?.jobTitle?.name || 'Job posting'}</td><td className="body-6 p-3">{item.jobPosting?.demand?.link?.company?.name || '—'}</td><td className="body-6 p-3">{item.jobPosting?.demand?.link?.agency?.name || '—'}</td><td className="body-6 p-3">{item.outcome || '—'}</td></tr>)}</DataTable> : <EmptyState title="No job preferences recorded." />}</section>
-            </div>
-          )}
 
-          {active.key === 'documents' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => setDocumentOpen(true)}>Upload document</Button>
-                <Button size="sm" variant="secondary" onClick={() => setCandidateDocumentOpen(true)}>Link candidate document</Button>
-              </div>
-              {documents.length ? (
-                <DataTable headers={['Preview', 'Document', 'Number', 'Verification', 'Version', 'Issue date', 'Expiry date', 'Source', 'Action']} minWidth="min-w-[68rem]">
-                  {documents.map((doc: any) => (
-                    <tr key={doc.id} className={`border-t border-line ${doc.verificationStatus === 'REJECTED' || (doc.expiryDate && String(doc.expiryDate).slice(0, 10) < new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' })) ? 'data-table-status' : ''}`}>
-                      <td className="p-2">{doc.storedFileId ? <DocumentThumbnail fileId={doc.storedFileId} mimeType={doc.storedFile?.mimeType} title={doc.documentType} onClick={() => setPreviewDocument(doc)} /> : '—'}</td>
-                      <td className="body-6 p-3"><span className="title-4">{doc.documentType}</span><span className="caption-5 ml-2 text-muted">{doc.isCurrent ? 'Current' : 'Previous'}</span></td>
-                      <td className="body-6 p-3">{doc.documentNumber || '—'}</td>
-                      <td className="body-6 p-3">{doc.expiryDate && String(doc.expiryDate).slice(0, 10) < new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' }) ? <StatusBadge value="EXPIRED" /> : <StatusBadge value={doc.verificationStatus} />}</td>
-                      <td className="body-6 p-3">{doc.versionNumber}</td>
-                      <td className="body-6 p-3">{dateOnly(doc.issueDate)}</td>
-                      <td className="body-6 p-3">{dateOnly(doc.expiryDate)}</td>
-                      <td className="body-6 p-3">{doc.source}</td>
-                      <td className="body-6 p-3">{doc.storedFileId && <div className="flex gap-1"><Button size="sm" variant="ghost" onClick={() => setPreviewDocument(doc)}>Preview</Button><Button size="sm" variant="ghost" onClick={() => void downloadFile(doc.storedFileId, doc.storedFile?.originalFileName || doc.documentType).catch((err) => setActionError(errorText(err)))}>Download</Button></div>}</td>
-                    </tr>
-                  ))}
-                </DataTable>
-              ) : <EmptyState title="No documents yet." />}
-            </div>
-          )}
-
-          {active.key === 'timeline' && (
-            timeline.length ? (
-              <DataTable headers={['When', 'Event', 'Title', 'From', 'To', 'Details']}>
-                {timeline.map((event: any) => (
-                  <tr key={event.id} className="border-t border-line">
-                    <td className="body-6 p-3">{dateTime(event.occurredAt)}</td>
-                    <td className="body-6 p-3">{event.eventType}</td>
-                    <td className="body-6 p-3">{event.title}</td>
-                    <td className="body-6 p-3">{event.fromStatus || '—'}</td>
-                    <td className="body-6 p-3">{event.toStatus || '—'}</td>
-                    <td className="body-6 p-3">{event.description || '—'}</td>
-                  </tr>
-                ))}
-              </DataTable>
-            ) : <EmptyState title="No timeline events yet." />
-          )}
-
-          {active.key === 'interviews' && (
-            <div className="space-y-4">
-              <div><Button size="sm" onClick={() => setInterviewOpen(true)}>Schedule interview</Button></div>
-              {interviews.length ? (
-                <DataTable headers={['Round', 'Posting', 'Scheduled', 'Completed', 'Result', 'Notes', 'Actions']}>
-                  {interviews.map((interview: any) => (
-                    <tr key={interview.id} className="border-t border-line">
-                      <td className="body-6 p-3">{interview.roundType}</td>
-                      <td className="body-6 p-3">{postingLabel(interview.jobPostingId)}</td>
-                      <td className="body-6 p-3">{dateTime(interview.scheduledAt)}</td>
-                      <td className="body-6 p-3">{dateTime(interview.completedAt)}</td>
-                      <td className="body-6 p-3">{interview.result || '—'}</td>
-                      <td className="body-6 p-3">{interview.notes || '—'}</td>
-                      <td className="body-6 p-3"><InterviewUpdateDialog interview={interview} onSaved={reload} /></td>
-                    </tr>
-                  ))}
-                </DataTable>
-              ) : <EmptyState title="No interviews recorded." />}
-            </div>
-          )}
-
-          {active.key === 'deployment' && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2"><p className="body-6 text-muted">Current deployment status: <StatusBadge value={data.deployment?.status || 'PENDING'} /></p><Button size="sm" onClick={() => setDeploymentOpen(true)}>Update deployment</Button></div>
-              <ol className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{[
-                { label: 'Job selected', done: Boolean(data.selectedJobPostingId), detail: data.selectedJobPosting?.jobTitle?.name || 'No posting selected' },
-                { label: 'Documents completed', done: documentSummary.outstanding === 0, detail: `${documentSummary.complete} verified or uploaded · ${documentSummary.outstanding} outstanding` },
-                { label: 'Sent to company', done: Boolean(data.deployment?.sentToCompanyAt), detail: data.deployment?.sentToCompanyAt ? `${dateTime(data.deployment.sentToCompanyAt)} · ${data.deployment.sentTo || 'Recipient not recorded'}` : 'Pending' },
-                { label: 'Departed Nepal', done: Boolean(data.deployment?.departedNepalAt), detail: data.deployment?.departedNepalAt ? `${dateTime(data.deployment.departedNepalAt)} · ${data.deployment?.flightReference || 'Flight reference not recorded'}` : 'Pending' },
-                { label: 'Arrived', done: Boolean(data.deployment?.arrivedAt), detail: data.deployment?.arrivedAt ? dateTime(data.deployment.arrivedAt) : 'Pending' },
-                { label: 'Joined company', done: Boolean(data.deployment?.joinedCompanyAt), detail: data.deployment?.joinedCompanyAt ? dateTime(data.deployment.joinedCompanyAt) : 'Pending' },
-              ].map((step) => <li key={step.label} className={`rounded-xl border p-4 ${step.done ? 'border-primary/40 bg-soft-matcha' : 'border-line bg-surface'}`}><div className="flex items-center gap-2"><span aria-hidden="true" className={`h-2.5 w-2.5 rounded-full ${step.done ? 'bg-primary' : 'bg-line'}`} /><h3 className="title-4">{step.label}</h3></div><p className="body-6 mt-2 text-muted">{step.detail}</p><span className="caption-5 mt-2 inline-block">{step.done ? 'Completed' : 'Pending'}</span></li>)}</ol>
-              <section className="rounded-xl border border-line p-4"><h3 className="title-4">Notes</h3><p className="body-6 mt-2 whitespace-pre-wrap">{data.deployment?.notes || 'No deployment notes.'}</p></section>
-            </div>
-          )}
-
-          {active.key === 'finance' && (
-            <div className="space-y-6">
-              <section className="rounded-xl border border-line bg-surface p-4"><h2 className="title-3">Applicant payment summary</h2><dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{[['Agreed base', summary?.base], ['Approved additional charges', summary?.additionalCharges], ['Total payable', summary?.totalPayable], ['Amount received', summary?.received], ['Allocated to obligations', summary?.allocated], ['Outstanding applicant balance', summary?.outstanding]].map(([label, value]) => <div key={String(label)} className="border-b border-line pb-2"><dt className="caption-5 text-muted">{label}</dt><dd className="title-4 mt-1 tabular-nums"><Money amount={value as string} currency={data.currency} /></dd></div>)}</dl></section>
-              <div className="flex flex-wrap gap-2">
-                {!data.paymentPlan && <Button size="sm" onClick={() => void createPaymentPlan()}>Create payment plan</Button>}
-                <Button size="sm" variant="secondary" onClick={() => setPaymentOpen(true)}>Record payment</Button>
-                <Button size="sm" variant="secondary" onClick={() => setChargeOpen(true)}>Add charge</Button>
-              </div>
-              <div>
-                <h2 className="title-3">Installments</h2>
-                <div className="mt-3">
-                  {installments.length ? (
-                    <DataTable headers={['Seq', 'Milestone', 'Trigger', 'Percentage', 'Due', 'Due date', 'Status', 'Action']}>
-                      {installments.map((installment: any) => (
-                        <tr key={installment.id} className="border-t border-line">
-                          <td className="body-6 p-3">{installment.sequenceNumber}</td>
-                          <td className="body-6 p-3">{installment.milestoneNameSnapshot}</td>
-                          <td className="body-6 p-3">{installment.triggerEventSnapshot || '—'}</td>
-                          <td className="body-6 p-3">{installment.percentageSnapshot}%</td>
-                          <td className="body-6 p-3"><Money amount={installment.amountDue} currency={data.currency} /></td>
-                          <td className="body-6 p-3">{dateOnly(installment.dueDate)}</td>
-                          <td className="body-6 p-3"><StatusBadge value={installment.status} /></td>
-                          <td className="body-6 p-3">{installment.triggeredAt ? dateTime(installment.triggeredAt) : <InstallmentTriggerDialog installment={installment} onSaved={reload} />}</td>
-                        </tr>
-                      ))}
-                    </DataTable>
-                  ) : <EmptyState title="No installments yet." hint="Create a payment plan to generate installments from the active template." />}
+      {!workspace && (
+        <div className="mt-5 grid gap-4 xl:grid-cols-2">
+          <section className="rounded-xl border border-line bg-surface p-4">
+            <h2 className="title-3">Applicant</h2>
+            <dl className="mt-3 grid gap-x-5 sm:grid-cols-2">
+              {[
+                ['Candidate', <Link className="text-primary underline-offset-2 hover:underline" to={`/candidates/${data.candidateId}`}>{candidateName(data.candidate)}</Link>],
+                ['Application code', data.applicationCode],
+                ['Status', <StatusBadge value={data.status} />],
+                ['Applied', dateTime(data.appliedAt)],
+                ['Passport expiry', data.usedPassport ? dateOnly(data.usedPassport.expiryDate) : 'No passport selected'],
+                ['Source', data.sourceType],
+                ...(data.sourceType === 'REFERRED' ? [['Referred by', referralPartner?.name || '—']] : []),
+              ].map(([label, value]) => (
+                <div key={String(label)} className="border-b border-line py-2">
+                  <dt className="caption-5 text-muted">{label}</dt>
+                  <dd className="body-5 mt-1">{value}</dd>
                 </div>
-              </div>
-              <div>
-                <h2 className="title-3">Payments</h2>
-                <div className="mt-3">
-                  {payments.length ? (
-                    <DataTable headers={['Received', 'Amount', 'Method', 'Reference', 'Allocations', 'Receipt']}>
-                      {payments.map((payment: any) => (
-                        <tr key={payment.id} className="border-t border-line">
-                          <td className="body-6 p-3">{dateTime(payment.receivedAt)}</td>
-                          <td className="body-6 p-3"><Money amount={payment.amountReceived} currency={payment.currency} /></td>
-                          <td className="body-6 p-3">{payment.paymentMethod || '—'}</td>
-                          <td className="body-6 p-3">{payment.transactionReference || '—'}</td>
-                          <td className="body-6 p-3">{(payment.allocations ?? []).map((allocation: any) => { const label = allocation.installmentId ? installments.find((item) => item.id === allocation.installmentId)?.milestoneNameSnapshot : charges.find((item) => item.id === allocation.additionalChargeId)?.description; return `${label || 'Obligation'}: ${data.currency} ${allocation.amount}`; }).join('; ') || '—'}</td>
-                          <td className="body-6 p-3">{payment.receiptFileId ? <Button size="sm" variant="ghost" onClick={() => void downloadFile(payment.receiptFileId, 'receipt')}>Download</Button> : '—'}</td>
-                        </tr>
-                      ))}
-                    </DataTable>
-                  ) : <EmptyState title="No payments yet." />}
-                </div>
-              </div>
-              <div>
-                <h2 className="title-3">Additional charges</h2>
-                <div className="mt-3">
-                  {charges.length ? (
-                    <DataTable headers={['Description', 'Amount', 'Status', 'Charged', 'Action']}>
-                      {charges.map((charge: any) => (
-                        <tr key={charge.id} className="border-t border-line">
-                          <td className="body-6 p-3">{charge.description}</td>
-                          <td className="body-6 p-3"><Money amount={charge.amount} currency={charge.currency} /></td>
-                          <td className="body-6 p-3"><StatusBadge value={charge.status} /></td>
-                          <td className="body-6 p-3">{dateTime(charge.chargedAt)}</td>
-                          <td className="body-6 p-3"><ChargeStatusDialog charge={charge} onSaved={() => { reload(); reloadSummary(); }} /></td>
-                        </tr>
-                      ))}
-                    </DataTable>
-                  ) : <EmptyState title="No additional charges yet." />}
-                </div>
-              </div>
-            </div>
-          )}
+              ))}
+            </dl>
+            {data.holdReason && <p className="body-6 mt-3 text-muted">Hold reason: {data.holdReason}</p>}
+          </section>
 
-          {isCeo && active.key === 'settlement' && (
-            <div className="space-y-4">
-              {data.settlement ? (
-                <>
-                  <dl className="grid gap-4 sm:grid-cols-2">
-                    {[
-                      ['Status', <StatusBadge value={data.settlement.status} />],
-                      ['Reason', data.settlement.reason],
-                      ['Received', <Money amount={data.settlement.totalReceivedSnapshot} currency={data.settlement.currency} />],
-                      ['Deductions', <Money amount={data.settlement.totalDeductions} currency={data.settlement.currency} />],
-                      ['Refund due', <Money amount={data.settlement.refundDue} currency={data.settlement.currency} />],
-                      ['Refunds paid', <Money amount={(refundsPaid / 100).toFixed(2)} currency={data.settlement.currency} />],
-                      ['Remaining to refund', <Money amount={(refundRemaining / 100).toFixed(2)} currency={data.settlement.currency} />],
-                      ['Calculated', dateTime(data.settlement.calculatedAt)],
-                    ].map(([label, value]) => (
-                      <div key={String(label)} className="border-b border-line pb-3"><dt className="caption-5 text-muted">{label}</dt><dd className="body-5 mt-1">{value}</dd></div>
-                    ))}
-                  </dl>
-                  {(data.settlement.lines ?? []).length > 0 && (
-                    <DataTable headers={['Type', 'Description', 'Retained', 'Currency']}>
-                      {data.settlement.lines.map((line: any) => (
-                        <tr key={line.id} className="border-t border-line"><td className="body-6 p-3">{line.deductionType}</td><td className="body-6 p-3">{line.description}</td><td className="body-6 p-3"><Money amount={line.retainedAmount} currency={line.currency} /></td><td className="body-6 p-3">{line.currency}</td></tr>
-                      ))}
-                    </DataTable>
-                  )}
-                  {(data.settlement.refunds ?? []).length > 0 && (
-                    <DataTable headers={['Refunded', 'Amount', 'Method', 'Reference']}>
-                      {data.settlement.refunds.map((refund: any) => (
-                        <tr key={refund.id} className="border-t border-line"><td className="body-6 p-3">{dateTime(refund.refundedAt)}</td><td className="body-6 p-3"><Money amount={refund.amountRefunded} currency={refund.currency} /></td><td className="body-6 p-3">{refund.paymentMethod || '—'}</td><td className="body-6 p-3">{refund.transactionReference || '—'}</td></tr>
-                      ))}
-                    </DataTable>
-                  )}
-                  <div className="flex flex-wrap gap-2">
-                    {data.settlement.status === 'DRAFT' && <Button size="sm" variant="secondary" onClick={() => setSettlementOpen(true)}>Edit draft</Button>}
-                    {data.settlement.status === 'DRAFT' && <Button size="sm" onClick={() => void approveSettlement(data.settlement.id)}>Approve settlement</Button>}
-                    {data.settlement.status === 'APPROVED' && <Button size="sm" onClick={() => setRefundOpen(true)}>Record refund</Button>}
+          <section className="rounded-xl border border-line bg-surface p-4">
+            <h2 className="title-3">Recruitment progress</h2>
+            <dl className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div><dt className="caption-5 text-muted">Current stage</dt><dd className="body-5 mt-1">{data.deployment?.status || data.status.replaceAll('_', ' ')}</dd></div>
+              <div><dt className="caption-5 text-muted">Documents</dt><dd className="body-5 mt-1">{documentSummary.complete} completed · {documentSummary.outstanding} outstanding</dd></div>
+              <div><dt className="caption-5 text-muted">Interview</dt><dd className="body-5 mt-1">{nextInterview ? `Next: ${nextInterview.roundType} · ${dateTime(nextInterview.scheduledAt)}` : latestCompletedInterview ? `Last result: ${latestCompletedInterview.result || 'Completed'}` : 'No interview scheduled'}</dd></div>
+              <div><dt className="caption-5 text-muted">Deployment</dt><dd className="body-5 mt-1">{data.deployment?.status || 'Not started'}</dd></div>
+            </dl>
+            <Link className="body-6 mt-4 inline-flex text-primary underline-offset-2 hover:underline" to={`/applications/${id}/stats`}>Open application workspace</Link>
+          </section>
+
+          <section className="rounded-xl border border-line bg-surface p-4">
+            <h2 className="title-3">Job and agreed price</h2>
+            <p className="body-5 mt-3">{data.selectedJobPosting?.jobTitle?.name || 'Job not selected'}</p>
+            {data.selectedJobPosting?.demand?.link && <p className="caption-5 mt-1 text-muted">{data.selectedJobPosting.demand.link.company?.name} · {data.selectedJobPosting.demand.link.agency?.name}</p>}
+            <dl className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div><dt className="caption-5 text-muted">Base job price</dt><dd className="title-3 mt-1"><Money amount={data.agreedBaseAmount} currency={data.currency} /></dd></div>
+              <div><dt className="caption-5 text-muted">Total payable</dt><dd className="title-3 mt-1"><Money amount={summary?.totalPayable ?? data.agreedTotalSnapshot} currency={data.currency} /></dd></div>
+            </dl>
+            {(data.priceComponents ?? []).length > 0 && (
+              <div className="mt-3 divide-y divide-line border-t border-line pt-2">
+                {data.priceComponents.map((item: any) => (
+                  <div key={item.id} className="body-6 flex justify-between gap-3 py-2">
+                    <span>{item.componentName}</span>
+                    <Money amount={item.amount} currency={item.currency} />
                   </div>
-                </>
-              ) : (
-                <div>
-                  <EmptyState title="No settlement recorded." hint="Prepare a settlement after receipts are reviewed." />
-                  <div className="mt-3"><Button size="sm" onClick={() => setSettlementOpen(true)}>Prepare settlement</Button></div>
-                </div>
-              )}
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-xl border border-line bg-surface p-4">
+            <h2 className="title-3">Additional charges</h2>
+            {charges.length ? (
+              <div className="mt-3 divide-y divide-line">
+                {charges.map((charge: any) => (
+                  <div key={charge.id} className="flex justify-between gap-3 py-2">
+                    <span className="body-6">{charge.description} <span className="caption-5 text-muted">· {charge.status.toLowerCase()}</span></span>
+                    <Money amount={charge.amount} currency={charge.currency} />
+                  </div>
+                ))}
+              </div>
+            ) : <p className="body-6 mt-3 text-muted">No additional charges.</p>}
+            <div className="mt-3 border-t border-line pt-3">
+              <div className="flex justify-between gap-3">
+                <span className="body-6">Approved charge total</span>
+                <Money amount={summary?.additionalCharges ?? 0} currency={data.currency} />
+              </div>
             </div>
-          )}
-          {isCeo && active.key === 'commission' && (
-            <div className="space-y-4">
-              {data.commission ? (
-                <>
-                  <dl className="grid gap-4 sm:grid-cols-2">
-                    <div className="border-b border-line pb-3"><dt className="caption-5 text-muted">Agreed amount</dt><dd className="body-5 mt-1"><Money amount={data.commission.agreedAmount} currency={data.commission.currency} /></dd></div>
-                    <div className="border-b border-line pb-3"><dt className="caption-5 text-muted">Status</dt><dd className="body-5 mt-1"><StatusBadge value={data.commission.status} /></dd></div>
-                  </dl>
-                  <Button size="sm" onClick={() => setCommissionPaymentOpen(true)}>Record commission payment</Button>
-                  {(data.commission.payments ?? []).length > 0 && (
-                    <DataTable headers={['Paid', 'Amount', 'Method', 'Reference']}>
-                      {data.commission.payments.map((payment: any) => (
-                        <tr key={payment.id} className="border-t border-line"><td className="body-6 p-3">{dateTime(payment.paidAt)}</td><td className="body-6 p-3"><Money amount={payment.amountPaid} currency={payment.currency} /></td><td className="body-6 p-3">{payment.paymentMethod || '—'}</td><td className="body-6 p-3">{payment.transactionReference || '—'}</td></tr>
-                      ))}
-                    </DataTable>
+            <Link className="body-6 mt-3 inline-flex text-primary underline-offset-2 hover:underline" to={`/applications/${id}/stats?tab=finance`}>View Finance</Link>
+          </section>
+        </div>
+      )}
+
+      {workspace && (
+        <section className="mt-5" aria-label="Application workspace">
+          <Tabs
+            tabs={tabs}
+            value={active.key}
+            onChange={(next) => {
+              setTab(next);
+              navigate(`/applications/${id}/stats?tab=${encodeURIComponent(next)}`, { replace: true });
+            }}
+          />
+
+          <TabPanel label={active.label}>
+            {active.key === 'overview' && (
+              <div className="space-y-4">
+                {data.holdReason && (
+                  <div className="rounded-lg border border-line bg-soft-matcha px-4 py-3">
+                    <p className="text-sm font-semibold text-fg">Application on hold</p>
+                    <p className="mt-1 text-sm text-muted">{data.holdReason}</p>
+                  </div>
+                )}
+
+                <section className="rounded-xl border border-line bg-surface p-5">
+                  <h2 className="text-base font-semibold text-fg">Applicant</h2>
+                  <div className="mt-4 grid gap-4 sm:grid-cols-3">
+                    <div><p className="text-xs text-muted">Name</p><Link to={`/candidates/${data.candidateId}`} className="mt-1 inline-block text-sm font-semibold text-primary hover:underline">{candidateName(data.candidate)}</Link></div>
+                    <div><p className="text-xs text-muted">Applicant code</p><p className="mt-1 text-sm font-medium text-fg">{data.candidate?.candidateCode || `#${data.candidateId}`}</p></div>
+                    <div><p className="text-xs text-muted">Applied on</p><p className="mt-1 text-sm font-medium text-fg">{dateTime(data.appliedAt)}</p></div>
+                    <div><p className="text-xs text-muted">Source</p><p className="mt-1 text-sm font-medium text-fg">{data.sourceType === 'REFERRED' ? `Referred by ${referralPartner?.name || '—'}` : 'Direct'}</p></div>
+                    <div><p className="text-xs text-muted">Passport</p><p className="mt-1 text-sm font-medium text-fg">{data.usedPassport ? `Expires ${dateOnly(data.usedPassport.expiryDate)}` : 'No passport selected'}</p></div>
+                    <div><p className="text-xs text-muted">Application status</p><div className="mt-1"><StatusBadge value={data.status} /></div></div>
+                  </div>
+                </section>
+
+                <section className="rounded-xl border border-line bg-surface p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-semibold text-fg">Job information</h2>
+                      <p className="mt-1 text-sm text-muted">The job selected for this application.</p>
+                    </div>
+                    {!data.selectedJobPostingId && preferences.length > 0 && <Button size="sm" onClick={() => setPostingOpen(true)}>Select job</Button>}
+                  </div>
+                  <div className="mt-4">
+                    <p className="text-sm font-semibold text-fg">{data.selectedJobPosting?.jobTitle?.name || 'No job selected yet'}</p>
+                    <p className="mt-1 text-sm text-muted">{data.selectedJobPosting?.demand?.link ? `${data.selectedJobPosting.demand.link.company?.name || '—'} · ${data.selectedJobPosting.demand.link.agency?.name || '—'}` : 'Company and agency not yet assigned'}</p>
+                  </div>
+                  {data.selectedJobPostingId && (
+                    <div className="mt-4 grid gap-4 border-t border-line pt-4 sm:grid-cols-2">
+                      <div><p className="text-xs text-muted">Agreed base price</p><p className="mt-1 text-sm font-semibold text-fg"><Money amount={data.agreedBaseAmount} currency={data.currency} /></p></div>
+                      <div><p className="text-xs text-muted">Total agreed amount</p><p className="mt-1 text-sm font-semibold text-fg"><Money amount={summary?.totalPayable ?? data.agreedTotalSnapshot} currency={data.currency} /></p></div>
+                    </div>
                   )}
-                </>
-              ) : (
-                <div>
-                  <EmptyState title="No commission recorded." hint="Referral commissions are visible to CEO users only." />
-                  {data.referralPartnerId && <div className="mt-3"><Button size="sm" onClick={() => setCommissionOpen(true)}>Set commission</Button></div>}
+                </section>
+
+                {preferences.length > 0 && (
+                  <details className="rounded-xl border border-line bg-surface">
+                    <summary className="list-none cursor-pointer px-5 py-4 text-sm font-semibold text-fg [&::-webkit-details-marker]:hidden">Job preferences ({preferences.length})</summary>
+                    <div className="divide-y divide-line border-t border-line px-5">
+                      {preferences.slice().sort((a, b) => a.preferenceOrder - b.preferenceOrder).map((item: any) => (
+                        <div key={item.jobPostingId} className="flex flex-wrap items-center gap-3 py-3">
+                          <span className="shrink-0 text-xs font-medium text-muted">Preference {item.preferenceOrder}</span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium text-fg">{item.jobPosting?.jobTitle?.name || 'Job posting'}</p>
+                            <p className="mt-1 text-xs text-muted">{item.jobPosting?.demand?.link?.company?.name || '—'} · {item.jobPosting?.demand?.link?.agency?.name || '—'}</p>
+                          </div>
+                          <span className="text-xs text-muted">{item.outcome || 'No outcome recorded'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
+              </div>
+            )}
+
+            {active.key === 'documents' && (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-semibold text-fg">Documents</h2>
+                    <p className="mt-1 text-sm text-muted">Manage this application's documents and uploaded files.</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="secondary" onClick={() => setCandidateDocumentOpen(true)}>Link existing</Button>
+                    <Button size="sm" onClick={() => setDocumentOpen(true)}>Upload document</Button>
+                  </div>
                 </div>
-              )}
-            </div>
-          )}
-        </TabPanel>
-      </section>}
+
+                {documents.length ? (
+                  <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
+                    {documents.map((doc: any) => {
+                      const expired = Boolean(doc.expiryDate && String(doc.expiryDate).slice(0, 10) < new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' }));
+                      return (
+                        <article key={doc.id} className="flex flex-wrap items-start gap-3 p-4">
+                          {doc.storedFileId && <DocumentThumbnail fileId={doc.storedFileId} mimeType={doc.storedFile?.mimeType} title={doc.documentType} onClick={() => setPreviewDocument(doc)} />}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="text-sm font-semibold text-fg">{doc.documentType}</h3>
+                              {doc.isCurrent && <span className="rounded-full bg-soft-matcha px-2 py-0.5 text-xs font-medium text-primary">Current</span>}
+                              {expired ? <StatusBadge value="EXPIRED" /> : <StatusBadge value={doc.verificationStatus} />}
+                            </div>
+                            <p className="mt-1 text-xs leading-5 text-muted">{[doc.documentNumber ? `Number: ${doc.documentNumber}` : null, `Version ${doc.versionNumber}`, `Source: ${doc.source}`].filter(Boolean).join(' · ')}</p>
+                            <p className="mt-1 text-xs text-muted">Issued: {dateOnly(doc.issueDate)} · Expires: {dateOnly(doc.expiryDate)}</p>
+                          </div>
+                          {doc.storedFileId && (
+                            <div className="flex shrink-0 flex-wrap gap-1">
+                              <Button size="sm" variant="ghost" onClick={() => setPreviewDocument(doc)}>Preview</Button>
+                              <Button size="sm" variant="ghost" onClick={() => void downloadFile(doc.storedFileId, doc.storedFile?.originalFileName || doc.documentType).catch((err) => setActionError(errorText(err)))}>Download</Button>
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })}
+                  </div>
+                ) : <EmptyState title="No documents yet." hint="Upload a document or link one from the applicant's existing records." />}
+              </div>
+            )}
+
+            {active.key === 'recruitment' && (
+              <div className="space-y-6">
+                <section>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-semibold text-fg">Interviews</h2>
+                      <p className="mt-1 text-sm text-muted">Schedule interviews and record their results.</p>
+                    </div>
+                    <Button size="sm" onClick={() => setInterviewOpen(true)}>Schedule interview</Button>
+                  </div>
+                  {interviews.length ? (
+                    <div className="mt-4 overflow-x-auto rounded-xl border border-line">
+                      <DataTable headers={['Interview', 'Date', 'Result', 'Action']} minWidth="min-w-[36rem]">
+                        {interviews.map((interview: any) => (
+                          <tr key={interview.id} className="border-t border-line">
+                            <td className="body-6 p-3">
+                              <p className="font-semibold text-fg">{interview.roundType}</p>
+                              <p className="mt-1 text-xs text-muted">{postingLabel(interview.jobPostingId)}</p>
+                            </td>
+                            <td className="body-6 p-3">
+                              <p>{dateTime(interview.scheduledAt)}</p>
+                              {interview.completedAt && <p className="mt-1 text-xs text-muted">Completed: {dateTime(interview.completedAt)}</p>}
+                            </td>
+                            <td className="body-6 p-3">
+                              {interview.result || 'Pending'}
+                              {interview.notes && <p className="mt-1 text-xs text-muted">{interview.notes}</p>}
+                            </td>
+                            <td className="body-6 p-3"><InterviewUpdateDialog interview={interview} onSaved={reload} /></td>
+                          </tr>
+                        ))}
+                      </DataTable>
+                    </div>
+                  ) : <div className="mt-4"><EmptyState title="No interviews recorded." hint="Schedule an interview when the applicant is ready." /></div>}
+                </section>
+
+                <section className="border-t border-line pt-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-semibold text-fg">Deployment</h2>
+                      <p className="mt-1 text-sm text-muted">Track the applicant's journey from Nepal to joining the company.</p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <StatusBadge value={data.deployment?.status || 'PENDING'} />
+                      <Button size="sm" variant="secondary" onClick={() => setDeploymentOpen(true)}>Update</Button>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 divide-y divide-line rounded-xl border border-line bg-surface px-4">
+                    {[
+                      { label: 'Job selected', done: Boolean(data.selectedJobPostingId), detail: data.selectedJobPosting?.jobTitle?.name || 'No job selected' },
+                      { label: 'Documents completed', done: documentSummary.outstanding === 0, detail: `${documentSummary.complete} completed · ${documentSummary.outstanding} outstanding` },
+                      { label: 'Sent to company', done: Boolean(data.deployment?.sentToCompanyAt), detail: data.deployment?.sentToCompanyAt ? `${dateTime(data.deployment.sentToCompanyAt)} · ${data.deployment.sentTo || 'Recipient not recorded'}` : 'Not recorded yet' },
+                      { label: 'Departed Nepal', done: Boolean(data.deployment?.departedNepalAt), detail: data.deployment?.departedNepalAt ? `${dateTime(data.deployment.departedNepalAt)} · ${data.deployment.flightReference || 'No flight reference'}` : 'Not recorded yet' },
+                      { label: 'Arrived', done: Boolean(data.deployment?.arrivedAt), detail: data.deployment?.arrivedAt ? dateTime(data.deployment.arrivedAt) : 'Not recorded yet' },
+                      { label: 'Joined company', done: Boolean(data.deployment?.joinedCompanyAt), detail: data.deployment?.joinedCompanyAt ? dateTime(data.deployment.joinedCompanyAt) : 'Not recorded yet' },
+                    ].map((item) => (
+                      <div key={item.label} className="flex flex-wrap items-start gap-3 py-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-medium text-fg">{item.label}</p>
+                          <p className="mt-1 text-xs text-muted">{item.detail}</p>
+                        </div>
+                        <span className={`shrink-0 text-xs font-medium ${item.done ? 'text-primary' : 'text-muted'}`}>{item.done ? 'Completed' : 'Pending'}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {data.deployment?.notes && (
+                    <details className="mt-3 rounded-lg border border-line bg-surface">
+                      <summary className="list-none cursor-pointer px-4 py-3 text-sm font-medium text-fg [&::-webkit-details-marker]:hidden">Deployment notes</summary>
+                      <p className="whitespace-pre-wrap border-t border-line px-4 py-3 text-sm text-muted">{data.deployment.notes}</p>
+                    </details>
+                  )}
+                </section>
+              </div>
+            )}
+
+            {active.key === 'finance' && (
+              <div className="space-y-5">
+                <section>
+                  <h2 className="text-base font-semibold text-fg">Payment summary</h2>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                    {[
+                      { label: 'Total payable', value: summary?.totalPayable ?? data.agreedTotalSnapshot },
+                      { label: 'Amount received', value: summary?.received ?? '0' },
+                      { label: 'Remaining balance', value: summary?.outstanding ?? '0' },
+                    ].map((item) => (
+                      <div key={item.label} className="rounded-xl border border-line bg-surface p-4">
+                        <p className="text-xs text-muted">{item.label}</p>
+                        <p className="mt-2 text-lg font-semibold tabular-nums text-fg"><Money amount={item.value} currency={data.currency} /></p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <div className="flex flex-wrap gap-2">
+                  {!data.paymentPlan && <Button size="sm" onClick={() => void createPaymentPlan()}>Create payment plan</Button>}
+                  <Button size="sm" variant="secondary" onClick={() => setPaymentOpen(true)}>Record payment</Button>
+                  <Button size="sm" variant="secondary" onClick={() => setChargeOpen(true)}>Add charge</Button>
+                </div>
+
+                <details className="rounded-xl border border-line bg-surface">
+                  <summary className="list-none cursor-pointer px-4 py-4 text-sm font-semibold text-fg [&::-webkit-details-marker]:hidden">Installments ({installments.length})</summary>
+                  <div className="border-t border-line p-3">
+                    {installments.length ? (
+                      <DataTable headers={['Milestone', 'Amount', 'Due date', 'Status', 'Action']} minWidth="min-w-[40rem]">
+                        {installments.map((item: any) => (
+                          <tr key={item.id} className="border-t border-line">
+                            <td className="body-6 p-3"><p className="font-medium text-fg">{item.milestoneNameSnapshot}</p><p className="mt-1 text-xs text-muted">{item.triggerEventSnapshot || 'No trigger specified'} · {item.percentageSnapshot}%</p></td>
+                            <td className="body-6 p-3"><Money amount={item.amountDue} currency={data.currency} /></td>
+                            <td className="body-6 p-3">{dateOnly(item.dueDate)}</td>
+                            <td className="body-6 p-3"><StatusBadge value={item.status} /></td>
+                            <td className="body-6 p-3">{item.triggeredAt ? <span className="text-xs text-muted">Triggered</span> : <InstallmentTriggerDialog installment={item} onSaved={reload} />}</td>
+                          </tr>
+                        ))}
+                      </DataTable>
+                    ) : <EmptyState title="No installments yet." hint="Create a payment plan to generate installments." />}
+                  </div>
+                </details>
+
+                <details className="rounded-xl border border-line bg-surface">
+                  <summary className="list-none cursor-pointer px-4 py-4 text-sm font-semibold text-fg [&::-webkit-details-marker]:hidden">Payments ({payments.length})</summary>
+                  <div className="border-t border-line p-3">
+                    {payments.length ? (
+                      <DataTable headers={['Received', 'Amount', 'Payment details', 'Receipt']} minWidth="min-w-[36rem]">
+                        {payments.map((payment: any) => (
+                          <tr key={payment.id} className="border-t border-line">
+                            <td className="body-6 p-3">{dateTime(payment.receivedAt)}</td>
+                            <td className="body-6 p-3 font-semibold"><Money amount={payment.amountReceived} currency={payment.currency} /></td>
+                            <td className="body-6 p-3">
+                              <p>{payment.paymentMethod || '—'}</p>
+                              <p className="mt-1 text-xs text-muted">{payment.transactionReference || 'No reference'}</p>
+                              {(payment.allocations ?? []).map((allocation: any, index: number) => {
+                                const label = allocation.installmentId
+                                  ? installments.find((item: any) => item.id === allocation.installmentId)?.milestoneNameSnapshot
+                                  : charges.find((item: any) => item.id === allocation.additionalChargeId)?.description;
+                                return <p key={index} className="mt-1 text-xs text-muted">{label || 'Obligation'}: {data.currency} {allocation.amount}</p>;
+                              })}
+                            </td>
+                            <td className="body-6 p-3">{payment.receiptFileId ? <Button size="sm" variant="ghost" onClick={() => void downloadFile(payment.receiptFileId, 'receipt')}>Download</Button> : '—'}</td>
+                          </tr>
+                        ))}
+                      </DataTable>
+                    ) : <EmptyState title="No payments recorded." />}
+                  </div>
+                </details>
+
+                <details className="rounded-xl border border-line bg-surface">
+                  <summary className="list-none cursor-pointer px-4 py-4 text-sm font-semibold text-fg [&::-webkit-details-marker]:hidden">Additional charges ({charges.length})</summary>
+                  <div className="border-t border-line p-3">
+                    {charges.length ? (
+                      <DataTable headers={['Description', 'Amount', 'Status', 'Charged', 'Action']} minWidth="min-w-[36rem]">
+                        {charges.map((charge: any) => (
+                          <tr key={charge.id} className="border-t border-line">
+                            <td className="body-6 p-3">{charge.description}</td>
+                            <td className="body-6 p-3"><Money amount={charge.amount} currency={charge.currency} /></td>
+                            <td className="body-6 p-3"><StatusBadge value={charge.status} /></td>
+                            <td className="body-6 p-3">{dateTime(charge.chargedAt)}</td>
+                            <td className="body-6 p-3"><ChargeStatusDialog charge={charge} onSaved={() => { reload(); reloadSummary(); }} /></td>
+                          </tr>
+                        ))}
+                      </DataTable>
+                    ) : <EmptyState title="No additional charges." />}
+                  </div>
+                </details>
+
+                {isCeo && (
+                  <>
+                    <details className="rounded-xl border border-line bg-surface">
+                      <summary className="list-none cursor-pointer px-4 py-4 text-sm font-semibold text-fg [&::-webkit-details-marker]:hidden">
+                        Settlement and refunds{data.settlement?.status ? ` · ${data.settlement.status.replaceAll('_', ' ')}` : ''}
+                      </summary>
+                      <div className="space-y-4 border-t border-line p-4">
+                        {data.settlement ? (
+                          <>
+                            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                              {[
+                                { label: 'Total received', value: data.settlement.totalReceivedSnapshot },
+                                { label: 'Deductions', value: data.settlement.totalDeductions },
+                                { label: 'Refund due', value: data.settlement.refundDue },
+                                { label: 'Refunds paid', value: (refundsPaid / 100).toFixed(2) },
+                                { label: 'Remaining refund', value: (refundRemaining / 100).toFixed(2) },
+                              ].map((item) => (
+                                <div key={item.label}><p className="text-xs text-muted">{item.label}</p><p className="mt-1 text-sm font-semibold text-fg"><Money amount={item.value} currency={data.settlement.currency} /></p></div>
+                              ))}
+                            </div>
+                            <p className="text-sm text-muted">Reason: {data.settlement.reason}</p>
+                            {(data.settlement.lines ?? []).length > 0 && (
+                              <DataTable headers={['Deduction', 'Description', 'Amount']}>
+                                {data.settlement.lines.map((line: any) => (
+                                  <tr key={line.id} className="border-t border-line">
+                                    <td className="body-6 p-3">{line.deductionType}</td>
+                                    <td className="body-6 p-3">{line.description}</td>
+                                    <td className="body-6 p-3"><Money amount={line.retainedAmount} currency={line.currency} /></td>
+                                  </tr>
+                                ))}
+                              </DataTable>
+                            )}
+                            {(data.settlement.refunds ?? []).length > 0 && (
+                              <DataTable headers={['Refunded', 'Amount', 'Method', 'Reference']}>
+                                {data.settlement.refunds.map((refund: any) => (
+                                  <tr key={refund.id} className="border-t border-line">
+                                    <td className="body-6 p-3">{dateTime(refund.refundedAt)}</td>
+                                    <td className="body-6 p-3"><Money amount={refund.amountRefunded} currency={refund.currency} /></td>
+                                    <td className="body-6 p-3">{refund.paymentMethod || '—'}</td>
+                                    <td className="body-6 p-3">{refund.transactionReference || '—'}</td>
+                                  </tr>
+                                ))}
+                              </DataTable>
+                            )}
+                            <div className="flex flex-wrap gap-2">
+                              {data.settlement.status === 'DRAFT' && <Button size="sm" variant="secondary" onClick={() => setSettlementOpen(true)}>Edit draft</Button>}
+                              {data.settlement.status === 'DRAFT' && <Button size="sm" onClick={() => void approveSettlement(data.settlement.id)}>Approve settlement</Button>}
+                              {data.settlement.status === 'APPROVED' && <Button size="sm" onClick={() => setRefundOpen(true)}>Record refund</Button>}
+                            </div>
+                          </>
+                        ) : (
+                          <div>
+                            <EmptyState title="No settlement recorded." hint="Prepare a settlement after receipts are reviewed." />
+                            <div className="mt-3"><Button size="sm" onClick={() => setSettlementOpen(true)}>Prepare settlement</Button></div>
+                          </div>
+                        )}
+                      </div>
+                    </details>
+
+                    <details className="rounded-xl border border-line bg-surface">
+                      <summary className="list-none cursor-pointer px-4 py-4 text-sm font-semibold text-fg [&::-webkit-details-marker]:hidden">Referral commission</summary>
+                      <div className="space-y-4 border-t border-line p-4">
+                        {data.commission ? (
+                          <>
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                              <div><p className="text-xs text-muted">Agreed commission</p><p className="mt-1 text-lg font-semibold text-fg"><Money amount={data.commission.agreedAmount} currency={data.commission.currency} /></p></div>
+                              <StatusBadge value={data.commission.status} />
+                            </div>
+                            <Button size="sm" onClick={() => setCommissionPaymentOpen(true)}>Record commission payment</Button>
+                            {(data.commission.payments ?? []).length > 0 && (
+                              <DataTable headers={['Paid', 'Amount', 'Method', 'Reference']}>
+                                {data.commission.payments.map((payment: any) => (
+                                  <tr key={payment.id} className="border-t border-line">
+                                    <td className="body-6 p-3">{dateTime(payment.paidAt)}</td>
+                                    <td className="body-6 p-3"><Money amount={payment.amountPaid} currency={payment.currency} /></td>
+                                    <td className="body-6 p-3">{payment.paymentMethod || '—'}</td>
+                                    <td className="body-6 p-3">{payment.transactionReference || '—'}</td>
+                                  </tr>
+                                ))}
+                              </DataTable>
+                            )}
+                          </>
+                        ) : (
+                          <div>
+                            <EmptyState title="No commission recorded." hint="Referral commissions are visible to CEO users only." />
+                            {data.referralPartnerId && <div className="mt-3"><Button size="sm" onClick={() => setCommissionOpen(true)}>Set commission</Button></div>}
+                          </div>
+                        )}
+                      </div>
+                    </details>
+                  </>
+                )}
+              </div>
+            )}
+          </TabPanel>
+        </section>
+      )}
 
       {previewDocument?.storedFileId && <DocumentPreview fileId={previewDocument.storedFileId} title={previewDocument.documentType} onClose={() => setPreviewDocument(null)} />}
 
@@ -975,6 +1205,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
         onClose={() => setStatusOpen(false)}
         onSaved={reload}
       />
+
       <ApiFormDialog
         open={postingOpen}
         form={{
@@ -985,7 +1216,9 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
         onClose={() => setPostingOpen(false)}
         onSaved={reload}
       />
+
       {documentOpen && <DocumentUploadDialog applicationId={id} onClose={() => setDocumentOpen(false)} onSaved={() => { setDocumentOpen(false); reload(); }} />}
+
       <ApiFormDialog
         open={candidateDocumentOpen}
         form={{
@@ -999,6 +1232,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
         onClose={() => setCandidateDocumentOpen(false)}
         onSaved={reload}
       />
+
       <ApiFormDialog
         open={interviewOpen}
         form={{
@@ -1015,7 +1249,9 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
         onClose={() => setInterviewOpen(false)}
         onSaved={reload}
       />
+
       {deploymentOpen && <DeploymentDialog applicationId={id} deployment={data.deployment} onClose={() => setDeploymentOpen(false)} onSaved={() => { setDeploymentOpen(false); reload(); }} />}
+
       {paymentOpen && (
         <PaymentDialog
           applicationId={id}
@@ -1026,6 +1262,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
           onSaved={() => { setPaymentOpen(false); reload(); reloadSummary(); }}
         />
       )}
+
       <ApiFormDialog
         open={chargeOpen}
         form={{
@@ -1043,6 +1280,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
         onClose={() => setChargeOpen(false)}
         onSaved={() => { reload(); reloadSummary(); }}
       />
+
       {isCeo && (
         <>
           {settlementOpen && <SettlementDraftDialog applicationId={id} currency={data.currency} received={summary?.received ?? '0'} settlement={data.settlement} onClose={(saved) => { setSettlementOpen(false); if (saved) { reload(); reloadSummary(); } }} />}
@@ -1355,14 +1593,14 @@ function PaymentDialog({ applicationId, currency, installments, charges, onClose
             <Button type="button" variant="secondary" onClick={addAllocation}>Add</Button>
           </div>
           {allocations.length > 0 && (
-            <ul className="mt-3 divide-y divide-line">
+            <div className="mt-3 divide-y divide-line">
               {allocations.map((item, index) => (
-                <li key={`${item.label}-${index}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <div key={`${item.label}-${index}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
                   <span className="body-6">{item.label} · <Money amount={item.amount} currency={currency} /></span>
                   <Button type="button" size="sm" variant="ghost" onClick={() => setAllocations((current) => current.filter((_, position) => position !== index))}>Remove</Button>
-                </li>
+                </div>
               ))}
-            </ul>
+            </div>
           )}
           <p className="caption-5 mt-2 text-muted">Allocated <Money amount={allocated} currency={currency} /> of <Money amount={amount || 0} currency={currency} /></p>
         </div>

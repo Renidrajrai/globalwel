@@ -22,7 +22,6 @@ export type ModuleDef = {
 
 export const MODULES: ModuleDef[] = [
   { key: 'agencies', title: 'Agencies', description: 'Manage overseas agencies and agency-company links.', icon: UsersThree, anyOf: ['CEO', 'STAFF'], path: '/agencies' },
-  { key: 'companies', title: 'Companies', description: 'Manage overseas companies and link history.', icon: UsersThree, anyOf: ['CEO', 'STAFF'], path: '/companies' },
   { key: 'demands', title: 'Demands', description: 'Manage demands, job postings, and price versions.', icon: Wallet, anyOf: ['CEO', 'STAFF'], path: '/demands' },
   { key: 'candidates', title: 'Applicants', description: 'Register applicants and manage passport records.', icon: Users, anyOf: ['CEO', 'STAFF'], path: '/candidates' },
   { key: 'applications', title: 'Applications', description: 'Track preferences, placement, documents, and interviews.', icon: FileText, anyOf: ['CEO', 'STAFF'], path: '/applications' },

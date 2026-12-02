@@ -9,6 +9,7 @@ import { app } from '../src/app';
 import { prisma } from '../src/db';
 import { env } from '../src/config/env';
 import { hashPassword } from '../src/lib/password';
+import { encryptPassport, passportHmac } from '../src/lib/passport';
 
 type AuthPayload = { role: string; csrfToken: string };
 type HeaderBag = Record<string, string>;
@@ -124,9 +125,19 @@ async function run() {
     const activePosting = await prisma.jobPosting.create({ data: { demandId: activeDemand.id, jobTitleId: jobTitle.id, vacancies: 5, salaryAmount: 1000, salaryCurrency: 'NPR', status: 'ACTIVE' } });
     const price = await prisma.jobPriceVersion.create({ data: { jobPostingId: activePosting.id, standardAmount: 100000, currency: 'NPR', effectiveFrom: new Date('2026-01-01') } });
     const financeCandidate = await prisma.candidate.create({ data: { candidateCode: `FIN-CAND-${suffix}`, firstName: 'Finance', lastName: 'Smoke', phone: `fin-${suffix}` } });
+    const currentPassportNumber = `NP${randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
+    await prisma.candidatePassport.create({ data: { candidateId: financeCandidate.id, storedFileId: uploaded.id, passportNumberCipher: encryptPassport(currentPassportNumber), passportLookupHash: passportHmac(currentPassportNumber), issueDate: new Date('2024-01-01'), expiryDate: new Date('2034-01-01'), isCurrent: true } });
     const appCreate = await fetch(`${base}/api/intake/applications`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ candidateId: financeCandidate.id, currency: 'NPR', preferences: [{ jobPostingId: activePosting.id }] }) });
     assert.equal(appCreate.status, 201, 'finance smoke application creation');
     const financeApplication = ((await appCreate.json()) as { data: { id: number } }).data;
+    const explicitNoPassport = await fetch(`${base}/api/intake/applications`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ candidateId: financeCandidate.id, currency: 'NPR', usedPassportId: null, noPassport: true, preferences: [{ jobPostingId: activePosting.id }] }) });
+    assert.equal(explicitNoPassport.status, 201, 'explicit no-passport selection is accepted despite a current passport');
+    const heldApplication = ((await explicitNoPassport.json()) as { data: { id: number; status: string; holdReason: string | null; usedPassportId: number | null } }).data;
+    assert.equal(heldApplication.status, 'ON_HOLD', 'explicit no-passport application is held');
+    assert.equal(heldApplication.holdReason, 'No passport on file', 'hold reason is recorded');
+    assert.equal(heldApplication.usedPassportId, null, 'current passport is not silently attached');
+    const contradictoryNoPassport = await fetch(`${base}/api/intake/applications`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ candidateId: financeCandidate.id, currency: 'NPR', usedPassportId: 1, noPassport: true, preferences: [{ jobPostingId: activePosting.id }] }) });
+    assert.equal(contradictoryNoPassport.status, 400, 'contradictory passport selection is rejected');
     financeFixture = { agencyId: activeAgency.id, companyId: activeCompany.id, linkId: activeLink.id, demandId: activeDemand.id, jobPostingId: activePosting.id, priceVersionId: price.id, candidateId: financeCandidate.id, applicationId: financeApplication.id };
     const selected = await fetch(`${base}/api/intake/applications/${financeApplication.id}/select-posting`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ jobPostingId: activePosting.id }) });
     assert.equal(selected.status, 200, 'component-free standard price can be selected');
@@ -189,7 +200,8 @@ async function run() {
       await prisma.paymentAllocation.deleteMany({ where: { candidatePaymentId: { in: payments.map((item) => item.id) } } }).catch(() => undefined);
       await prisma.candidatePayment.deleteMany({ where: { applicationId: financeFixture.applicationId } }).catch(() => undefined);
       await prisma.applicationAdditionalCharge.deleteMany({ where: { applicationId: financeFixture.applicationId } }).catch(() => undefined);
-      await prisma.application.delete({ where: { id: financeFixture.applicationId } }).catch(() => undefined);
+      await prisma.application.deleteMany({ where: { candidateId: financeFixture.candidateId } }).catch(() => undefined);
+      await prisma.candidatePassport.deleteMany({ where: { candidateId: financeFixture.candidateId } }).catch(() => undefined);
       await prisma.candidate.delete({ where: { id: financeFixture.candidateId } }).catch(() => undefined);
       await prisma.priceComponent.deleteMany({ where: { jobPriceVersionId: financeFixture.priceVersionId } }).catch(() => undefined);
       await prisma.jobPriceVersion.delete({ where: { id: financeFixture.priceVersionId } }).catch(() => undefined);

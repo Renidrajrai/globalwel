@@ -45,6 +45,7 @@ export default function App() {
           <Route path="intake" element={<IntakePage />} />
           <Route path="countries" element={<Navigate to="/demands?manageCountries=1" replace />} />
           <Route path="countries/:id" element={<Navigate to="/demands?manageCountries=1" replace />} />
+          <Route path="agencies/:agencyId/companies/:companyId" element={<CompaniesPage />} />
           <Route path="agencies" element={<AgenciesPage />} />
           <Route path="agencies/:id" element={<AgenciesPage />} />
           <Route path="companies" element={<CompaniesPage />} />
