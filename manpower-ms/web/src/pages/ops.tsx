@@ -722,6 +722,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
         hint={`${candidateName(data.candidate)} · ${data.status.replaceAll('_', ' ')}`}
         actions={workspace ? undefined : (
           <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => setInterviewOpen(true)}>Schedule interview</Button>
             <Button variant="secondary" onClick={() => navigate(`/applications/${id}/stats`)}>Application stats</Button>
             <Button onClick={() => setStatusOpen(true)}>Change status</Button>
           </div>
