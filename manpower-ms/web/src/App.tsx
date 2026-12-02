@@ -16,6 +16,7 @@ import {
 import { AgenciesPage, CompaniesPage } from './pages/BusinessPages';
 import { DemandDetailPage, DemandsPage } from './pages/DemandPages';
 import IntakePage from './pages/IntakePage';
+import InterviewsPage from './pages/InterviewsPage';
 
 function NotFound() {
   return (
@@ -40,6 +41,7 @@ export default function App() {
           <Route path="candidates/:id" element={<CandidateDetailPage />} />
           <Route path="applicants" element={<Navigate to="/candidates" replace />} />
           <Route path="applications" element={<ApplicationsPage />} />
+          <Route path="interviews" element={<InterviewsPage />} />
           <Route path="applications/:id" element={<ApplicationDetailPage />} />
           <Route path="applications/:id/stats" element={<ApplicationWorkspacePage />} />
           <Route path="intake" element={<IntakePage />} />
