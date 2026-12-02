@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import type { RequestHandler } from 'express';
 import { Prisma, type Role } from '@prisma/client';
+import { z } from 'zod';
 import { prisma } from '../db';
 import { requireAuth, requireRole } from '../auth/middleware';
 import { HttpError } from '../lib/http';
-import { A, h, idOf, serialize } from '../lib/routeKit';
+import { A, h, idOf, parse, serialize } from '../lib/routeKit';
 
 const ALL: Role[] = ['CEO', 'STAFF'];
 const CEO: Role[] = ['CEO'];
@@ -29,12 +30,12 @@ const resources: Record<string, Resource> = {
   agencies: { delegate: 'overseasAgency', read: ALL, write: ALL, fields: ['countryId', 'name', 'contactName', 'phone', 'email', 'address', 'status'], ints: ['countryId'], search: ['name', 'contactName'], filters: ['countryId', 'status'], orderBy: { name: 'asc' } },
   companies: { delegate: 'company', read: ALL, write: ALL, fields: ['countryId', 'name', 'contactName', 'phone', 'email', 'address', 'status'], ints: ['countryId'], search: ['name', 'contactName'], filters: ['countryId', 'status'], orderBy: { name: 'asc' } },
   links: { delegate: 'agencyCompanyLink', read: ALL, write: ALL, fields: ['agencyId', 'companyId', 'startedAt', 'endedAt', 'status', 'notes'], ints: ['agencyId', 'companyId'], filters: ['agencyId', 'companyId', 'status'], orderBy: { startedAt: 'desc' }, include: { agency: true, company: true } },
-  demands: { delegate: 'demand', read: ALL, write: ALL, fields: ['agencyCompanyLinkId', 'demandReference', 'externalReference', 'receivedAt', 'expiresAt', 'status', 'notes'], ints: ['agencyCompanyLinkId'], search: ['demandReference', 'externalReference'], filters: ['agencyCompanyLinkId', 'status'], orderBy: { receivedAt: 'desc' }, include: { link: { include: { agency: true, company: true } }, jobPostings: { include: { jobTitle: true }, take: 1 } } },
+  demands: { delegate: 'demand', read: ALL, write: ALL, fields: ['agencyCompanyLinkId', 'demandReference', 'externalReference', 'receivedAt', 'expiresAt', 'notes'], ints: ['agencyCompanyLinkId'], search: ['demandReference', 'externalReference'], filters: ['agencyCompanyLinkId', 'status'], orderBy: { receivedAt: 'desc' }, include: { link: { include: { agency: true, company: true } }, jobPostings: { include: { jobTitle: true }, take: 1 } } },
   'job-titles': { delegate: 'jobTitle', read: ALL, write: ALL, fields: ['name', 'description', 'active'], bools: ['active'], search: ['name'], filters: ['active'], orderBy: { name: 'asc' } },
   postings: { delegate: 'jobPosting', read: ALL, write: ALL, fields: ['demandId', 'jobTitleId', 'destinationCountryId', 'vacancies', 'salaryAmount', 'salaryCurrency', 'requirements', 'status'], ints: ['demandId', 'jobTitleId', 'destinationCountryId', 'vacancies'], filters: ['demandId', 'jobTitleId', 'destinationCountryId', 'status'], include: { jobTitle: true, demand: true, destinationCountry: true } },
   'price-versions': { delegate: 'jobPriceVersion', read: ALL, write: ALL, fields: ['jobPostingId', 'standardAmount', 'currency', 'effectiveFrom', 'effectiveTo', 'notes'], ints: ['jobPostingId'], filters: ['jobPostingId'], orderBy: { effectiveFrom: 'desc' }, include: { components: true } },
   'price-components': { delegate: 'priceComponent', read: ALL, write: ALL, fields: ['jobPriceVersionId', 'name', 'amount', 'description'], ints: ['jobPriceVersionId'], filters: ['jobPriceVersionId'] },
-  'referral-partners': { delegate: 'referralPartner', read: ALL, write: ALL, fields: ['name', 'phone', 'address', 'status'], search: ['name', 'phone'], filters: ['status'], orderBy: { name: 'asc' } },
+  'referral-partners': { delegate: 'referralPartner', read: ALL, write: ALL, fields: ['name', 'phone', 'address', 'status'], createFields: ['name', 'phone', 'address', 'status'], search: ['name', 'phone'], filters: ['status'], orderBy: { name: 'asc' } },
   candidates: { delegate: 'candidate', read: ALL, write: ALL, fields: ['candidateCode', 'firstName', 'lastName', 'dateOfBirth', 'phone', 'email', 'address', 'status'], search: ['candidateCode', 'firstName', 'lastName', 'phone'], filters: ['status'], orderBy: { id: 'desc' } },
   'candidate-passports': { delegate: 'candidatePassport', read: ALL, fields: ['candidateId', 'storedFileId', 'issueDate', 'expiryDate', 'isCurrent'], ints: ['candidateId', 'storedFileId'], bools: ['isCurrent'], filters: ['candidateId', 'isCurrent'] },
   'candidate-documents': { delegate: 'candidateDocument', read: ALL, fields: ['candidateId', 'storedFileId', 'documentType', 'versionNumber', 'isCurrent'], ints: ['candidateId', 'storedFileId', 'versionNumber'], bools: ['isCurrent'], filters: ['candidateId', 'documentType', 'isCurrent'] },
@@ -80,15 +81,23 @@ const guard = (kind: 'read' | 'create' | 'update'): RequestHandler => (req, res,
   return requireRole(...roles)(req, res, next);
 };
 
-function buildWhere(config: Resource, query: Record<string, any>) {
+function buildWhere(config: Resource, query: Record<string, any>, resourceName?: string) {
   const where: Record<string, any> = {};
   const search = typeof query.q === 'string' ? query.q.trim() : '';
-  if (search && config.search?.length)
+  if (search && resourceName === 'demands') where.OR = [
+    { demandReference: { contains: search, mode: 'insensitive' } },
+    { externalReference: { contains: search, mode: 'insensitive' } },
+    { jobPostings: { some: { jobTitle: { name: { contains: search, mode: 'insensitive' } } } } },
+    { link: { company: { name: { contains: search, mode: 'insensitive' } } } },
+    { link: { agency: { name: { contains: search, mode: 'insensitive' } } } },
+  ];
+  else if (search && config.search?.length)
     where.OR = config.search.map((field) => ({ [field]: { contains: search, mode: 'insensitive' } }));
   for (const key of config.filters ?? []) {
     const raw = query[key];
     if (typeof raw !== 'string' || !raw) continue;
     if (config.bools?.includes(key)) where[key] = raw === 'true' || raw === '1';
+    else if (resourceName === 'demands' && key === 'status' && raw === 'CURRENT') where.status = { in: ['ACTIVE', 'INACTIVE'] };
     else where[key] = config.ints?.includes(key) ? Number(raw) : raw;
   }
   return where;
@@ -96,11 +105,27 @@ function buildWhere(config: Resource, query: Record<string, any>) {
 
 export const resourcesRouter = Router();
 
+resourcesRouter.patch('/demands/:id/lifecycle', requireAuth, requireRole(...ALL), h(async (req, res) => {
+  const { action } = parse(z.object({ action: z.enum(['ACTIVATE', 'DEACTIVATE', 'CLOSE', 'RESTORE']) }), req.body);
+  const id = idOf(req.params.id);
+  const demand = await prisma.demand.findUnique({ where: { id }, select: { id: true, status: true } });
+  if (!demand) throw new HttpError(404, 'Demand not found.');
+  const targetStatus: Record<typeof action, string> = { ACTIVATE: 'ACTIVE', DEACTIVATE: 'INACTIVE', CLOSE: 'CLOSED', RESTORE: 'INACTIVE' };
+  const allowed = action === 'ACTIVATE' ? demand.status === 'INACTIVE'
+    : action === 'DEACTIVATE' ? demand.status === 'ACTIVE'
+      : action === 'CLOSE' ? ['ACTIVE', 'INACTIVE'].includes(demand.status)
+        : demand.status === 'CLOSED';
+  if (!allowed) throw new HttpError(409, `Cannot ${action.toLowerCase()} a demand with ${demand.status} status.`);
+  const updated = await prisma.demand.update({ where: { id }, data: { status: targetStatus[action] } });
+  await A(req, `DEMAND_${action}`, 'demand', id);
+  res.json({ data: serialize(updated) });
+}));
+
 resourcesRouter.get('/:name', requireAuth, guard('read'), h(async (req, res) => {
   const config = resources[req.params.name]!;
   const page = Math.max(1, Number(req.query.page ?? 1));
   const pageSize = Math.min(200, Math.max(1, Number(req.query.pageSize ?? 50)));
-  const where = buildWhere(config, req.query);
+  const where = buildWhere(config, req.query, req.params.name);
   const [data, total] = await Promise.all([
     delegateOf(config).findMany({ where, skip: (page - 1) * pageSize, take: pageSize, orderBy: config.orderBy ?? { id: 'desc' }, ...(config.include ? { include: config.include } : {}) }),
     delegateOf(config).count({ where }),
@@ -119,7 +144,16 @@ resourcesRouter.get('/:name/:id', requireAuth, guard('read'), h(async (req, res)
 
 resourcesRouter.post('/:name', requireAuth, guard('create'), h(async (req, res) => {
   const config = resources[req.params.name]!;
-  const data = coerce(pick(req.body, config.createFields ?? config.fields), config);
+  let data = coerce(pick(req.body, config.createFields ?? config.fields), config);
+  if (req.params.name === 'referral-partners') {
+    const validated = parse(z.object({
+      name: z.string().trim().min(1, 'Name is required.').max(200),
+      phone: z.string().trim().min(1, 'Phone is required.').max(50),
+      address: z.string().trim().min(1, 'Address is required.').max(1000),
+      status: z.string().trim().min(2).max(30).default('ACTIVE'),
+    }), req.body);
+    data = validated;
+  }
   if (!Object.keys(data).length) throw new HttpError(400, 'No valid fields supplied.');
   const row = req.params.name === 'postings' && data.demandId != null
     ? await prisma.$transaction(async (tx) => {
@@ -134,13 +168,32 @@ resourcesRouter.post('/:name', requireAuth, guard('create'), h(async (req, res) 
 
 resourcesRouter.patch('/:name/:id', requireAuth, guard('update'), h(async (req, res) => {
   const config = resources[req.params.name]!;
-  const data = coerce(pick(req.body, config.updateFields ?? config.fields), config);
+  let data = coerce(pick(req.body, config.updateFields ?? config.fields), config);
   if (!Object.keys(data).length) throw new HttpError(400, 'No valid fields supplied.');
+  if (req.params.name === 'referral-partners') {
+    for (const field of ['name', 'phone', 'address'] as const) {
+      if (data[field] === undefined) continue;
+      if (typeof data[field] !== 'string' || !data[field].trim()) throw new HttpError(400, `${field} cannot be blank.`, { [field]: 'Required.' });
+      data[field] = data[field].trim();
+    }
+  }
   const postingId = idOf(req.params.id);
-  const row = req.params.name === 'postings' && data.demandId != null
+  const row = req.params.name === 'postings' && (data.demandId != null || data.jobTitleId !== undefined)
     ? await prisma.$transaction(async (tx) => {
-      if (await tx.jobPosting.count({ where: { demandId: Number(data.demandId), id: { not: postingId } } }))
+      if (data.demandId != null && await tx.jobPosting.count({ where: { demandId: Number(data.demandId), id: { not: postingId } } }))
         throw new HttpError(400, 'A demand can have only one job posting. Create a separate demand for each job.');
+      if (data.jobTitleId !== undefined) {
+        const currentPosting = await tx.jobPosting.findUnique({ where: { id: postingId }, select: { jobTitleId: true } });
+        if (!currentPosting) throw new HttpError(404, 'Job posting not found.');
+        if (currentPosting.jobTitleId !== data.jobTitleId) {
+          const linked = await Promise.all([
+            tx.application.count({ where: { selectedJobPostingId: postingId } }),
+            tx.applicationJobPreference.count({ where: { jobPostingId: postingId } }),
+            tx.applicationInterview.count({ where: { jobPostingId: postingId } }),
+          ]);
+          if (linked.some((count) => count > 0)) throw new HttpError(409, 'This job title is part of application history and can no longer be changed.');
+        }
+      }
       return tx.jobPosting.update({ where: { id: postingId }, data, ...(config.include ? { include: config.include } : {}) });
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
     : await delegateOf(config).update({ where: { id: postingId }, data, ...(config.include ? { include: config.include } : {}) });

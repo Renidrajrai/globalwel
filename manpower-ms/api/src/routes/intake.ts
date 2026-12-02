@@ -52,9 +52,9 @@ intakeRouter.get('/options', h(async (_req, res) => {
   const [countries, referralPartners, postings] = await Promise.all([
     prisma.country.findMany({ where: { active: true }, select: { id: true, name: true, iso2: true }, orderBy: { name: 'asc' } }),
     prisma.referralPartner.findMany({ where: { status: 'ACTIVE' }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
-    prisma.jobPosting.findMany({ where: availablePostingWhere(), select: { id: true, vacancies: true, jobTitle: { select: { name: true } }, demand: { select: { demandReference: true, link: { select: { company: { select: { name: true } } } } } } }, take: 500 }),
+    prisma.jobPosting.findMany({ where: availablePostingWhere(), select: { id: true, vacancies: true, jobTitle: { select: { name: true } }, _count: { select: { selectedApplications: true } }, demand: { select: { demandReference: true, link: { select: { company: { select: { name: true } } } } } } }, take: 500 }),
   ]);
-  res.json({ data: { countries, referralPartners, postings } });
+  res.json({ data: { countries, referralPartners, postings: postings.filter((posting) => posting.vacancies > posting._count.selectedApplications).map((posting) => ({ id: posting.id, vacancies: posting.vacancies - posting._count.selectedApplications, jobTitle: posting.jobTitle, demand: posting.demand })) } });
 }));
 
 const candidateBody = z.object({
@@ -189,14 +189,6 @@ intakeRouter.post('/applications', h(async (req, res) => {
   const candidate = await prisma.candidate.findUnique({ where: { id: body.candidateId }, select: { id: true } });
   if (!candidate) throw new HttpError(404, 'Candidate not found.');
   const postingIds = [...new Set(body.preferences.map((item) => item.jobPostingId))];
-  const availableIds = new Set((await prisma.jobPosting.findMany({
-    where: { id: { in: postingIds }, ...availablePostingWhere() },
-    select: { id: true },
-  })).map((posting) => posting.id));
-  const unavailableIds = postingIds.filter((postingId) => !availableIds.has(postingId));
-  if (unavailableIds.length) throw new HttpError(400, 'One or more selected job postings are not available.', {
-    preferences: `Unavailable job posting IDs: ${unavailableIds.join(', ')}.`,
-  });
   if (body.sourceType === 'REFERRED' && !body.referralPartnerId) throw new HttpError(400, 'Select a referral partner for a referred application.');
   if (body.usedPassportId) {
     const passport = await prisma.candidatePassport.findFirst({ where: { id: body.usedPassportId, candidateId: body.candidateId }, select: { id: true } });
@@ -206,6 +198,15 @@ intakeRouter.post('/applications', h(async (req, res) => {
     ? null
     : body.usedPassportId ?? (await prisma.candidatePassport.findFirst({ where: { candidateId: body.candidateId, isCurrent: true }, select: { id: true } }))?.id ?? null;
   const application = await prisma.$transaction(async (tx) => {
+    const availablePostings = await tx.jobPosting.findMany({
+      where: { id: { in: postingIds }, ...availablePostingWhere() },
+      select: { id: true, vacancies: true, _count: { select: { selectedApplications: true } } },
+    });
+    const availableIds = new Set(availablePostings.filter((posting) => posting.vacancies > posting._count.selectedApplications).map((posting) => posting.id));
+    const unavailableIds = postingIds.filter((postingId) => !availableIds.has(postingId));
+    if (unavailableIds.length) throw new HttpError(400, 'One or more selected job postings are not available.', {
+      preferences: `Unavailable job posting IDs: ${unavailableIds.join(', ')}.`,
+    });
     const row = await tx.application.create({ data: {
       candidateId: body.candidateId,
       referralPartnerId: body.referralPartnerId,
@@ -223,7 +224,7 @@ intakeRouter.post('/applications', h(async (req, res) => {
       outcome: item.outcome ?? null,
     })) });
     return row;
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   await A(req, 'APPLICATION_CREATED', 'application', application.id);
   res.status(201).json({ data: serialize(application) });
 }));

@@ -57,9 +57,19 @@ app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
   const details = err instanceof Prisma.PrismaClientKnownRequestError && ['P2021', 'P2022'].includes(err.code)
     ? { status: 500, error: 'The database structure is out of date. An administrator needs to check the database migrations.' }
     : { status: 500, error: 'Something went wrong on the server. Try again.' };
+  const prismaDiagnostic = err instanceof Prisma.PrismaClientKnownRequestError
+    ? {
+        prismaCode: err.code,
+        ...(typeof err.meta?.modelName === 'string' ? { model: err.meta.modelName } : {}),
+        ...(typeof err.meta?.table === 'string' ? { table: err.meta.table } : {}),
+        ...(typeof err.meta?.column === 'string' ? { column: err.meta.column } : {}),
+        ...(typeof err.meta?.field_name === 'string' ? { field: err.meta.field_name } : {}),
+      }
+    : {};
   console.error(JSON.stringify({
     requestId, method: req.method, path: req.path, name: error.name,
-    message: safe(error.message), ...(env.NODE_ENV === 'development' && error.stack ? { stack: safe(error.stack) } : {}),
+    message: safe(error.message), ...prismaDiagnostic,
+    ...(env.NODE_ENV === 'development' && error.stack ? { stack: safe(error.stack) } : {}),
   }));
   res.status(details.status).json({ error: details.error, requestId });
 });
