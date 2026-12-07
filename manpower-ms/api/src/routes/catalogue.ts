@@ -187,6 +187,10 @@ catalogueRouter.get('/demands/:id/postings', h(async (req, res) => {
   const demandId = idOf(req.params.id);
   if (!(await prisma.demand.findUnique({ where: { id: demandId }, select: { id: true } })))
     throw new HttpError(404, 'Demand not found.');
+  if (req.query.view === 'interview') {
+    const data = await prisma.jobPosting.findMany({ where: { demandId }, select: { id: true, jobTitle: { select: { name: true } } } });
+    return res.json({ data });
+  }
   const data = await prisma.jobPosting.findMany({
     where: { demandId }, orderBy: { id: 'asc' },
     include: { jobTitle: true, destinationCountry: true, priceVersions: { include: { components: true }, orderBy: { effectiveFrom: 'desc' } } },

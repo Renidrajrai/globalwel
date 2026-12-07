@@ -141,6 +141,130 @@ async function run() {
     financeFixture = { agencyId: activeAgency.id, companyId: activeCompany.id, linkId: activeLink.id, demandId: activeDemand.id, jobPostingId: activePosting.id, priceVersionId: price.id, candidateId: financeCandidate.id, applicationId: financeApplication.id };
     const selected = await fetch(`${base}/api/intake/applications/${financeApplication.id}/select-posting`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ jobPostingId: activePosting.id }) });
     assert.equal(selected.status, 200, 'component-free standard price can be selected');
+    async function requestInterview(path: string, status: number, auth = staffHeaders, method = 'GET', body?: object) {
+      const response = await fetch(`${base}/api/intake${path}`, {
+        method,
+        headers: { ...auth, 'content-type': 'application/json' },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      const payload = await response.json();
+      assert.equal(response.status, status, `${method} ${path}: ${JSON.stringify(payload)}`);
+      return payload;
+    }
+
+    const applicationIds = [financeApplication.id, heldApplication.id].sort((a, b) => a - b);
+    const batch = { demandId: activeDemand.id, jobPostingId: activePosting.id, applicationIds,
+      roundType: 'Technical interview', scheduledAt: '2026-12-10T04:15:00.000Z' };
+    const found = await requestInterview('/interview-demands?q=' + encodeURIComponent(activeDemand.demandReference), 200);
+    assert.ok(found.data.some((item: { id: number }) => item.id === activeDemand.id));
+    const eligible = await requestInterview(`/interview-demands/${activeDemand.id}/applicants?jobPostingId=${activePosting.id}`, 200);
+    assert.deepEqual(eligible.data.map((a: { applicationId: number }) => a.applicationId), applicationIds);
+    const batchWhere = { applicationId: { in: applicationIds }, scheduledAt: new Date(batch.scheduledAt) };
+    for (const invalid of [{ applicationIds: [] }, { applicationIds: [applicationIds[0], applicationIds[0]] },
+      { applicationIds: [...applicationIds, 2147483647] }, { jobPostingId: posting.id },
+      { roundType: 'Unknown' }, { notes: 'x'.repeat(1001) }, { scheduledAt: 'invalid' }]) {
+      await requestInterview('/interviews/bulk', 400, staffHeaders, 'POST', { ...batch, ...invalid });
+    }
+    assert.equal(await prisma.applicationInterview.count({ where: batchWhere }), 0);
+    const bulk = await requestInterview('/interviews/bulk', 201, staffHeaders, 'POST', batch);
+    assert.equal(bulk.createdCount, 2);
+    assert.equal(await prisma.applicationInterview.count({ where: { ...batchWhere, recordedById: staff.id } }), 2);
+    assert.equal(await prisma.applicationTimelineEvent.count({ where: { applicationId: { in: applicationIds },
+      performedById: staff.id, eventType: 'INTERVIEW_SCHEDULED', title: batch.roundType } }), 2);
+    assert.equal((await prisma.application.findUniqueOrThrow({ where: { id: heldApplication.id } })).status, 'ON_HOLD');
+
+    const interviewPath = `/applications/${financeApplication.id}/interviews`;
+    const start = '2026-12-04T18:15:00.000Z';
+    const end = '2026-12-05T18:15:00.000Z';
+    const listParams = new URLSearchParams({ from: start, to: end, q: financeCandidate.phone, pageSize: '1' });
+    const listPath = () => '/interviews?' + listParams.toString();
+
+    await requestInterview(listPath(), 401, { origin });
+    const options = await requestInterview('/interview-options?q=' + encodeURIComponent(financeCandidate.phone), 200, headers);
+    assert.deepEqual(options.data.map((option: { id: number }) => option.id), [heldApplication.id, financeApplication.id]);
+    const option = options.data[1];
+    assert.equal(option.status, (await prisma.application.findUniqueOrThrow({ where: { id: financeApplication.id } })).status);
+    assert.equal(option.selectedJobPostingId, activePosting.id);
+    assert.equal(option.candidate.id, financeCandidate.id);
+    assert.equal(option.candidate.phone, financeCandidate.phone);
+    assert.equal('currency' in option, false);
+    assert.deepEqual(option.preferences, [{
+      jobPostingId: activePosting.id, preferenceOrder: 1,
+      jobPosting: {
+        id: activePosting.id, jobTitle: { name: jobTitle.name },
+        demand: { demandReference: activeDemand.demandReference, link: { company: { name: activeCompany.name }, agency: { name: activeAgency.name } } },
+      },
+    }]);
+    const applicationCode = option.applicationCode as string;
+    assert.equal((await requestInterview('/interview-options?q=' + encodeURIComponent(applicationCode), 200)).data[0].id, financeApplication.id);
+
+    await prisma.applicationJobPreference.create({
+      data: { applicationId: heldApplication.id, jobPostingId: posting.id, preferenceOrder: 2 },
+    });
+    const schedule = { jobPostingId: activePosting.id, roundType: 'Employer interview', scheduledAt: start, notes: 'Initial notes' };
+    try {
+      await requestInterview(interviewPath, 400, staffHeaders, 'POST', { ...schedule, jobPostingId: posting.id });
+    } finally {
+      await prisma.applicationJobPreference.deleteMany({ where: { applicationId: heldApplication.id, jobPostingId: posting.id } });
+    }
+    await requestInterview(interviewPath, 400, staffHeaders, 'POST', { ...schedule, scheduledAt: '2026-02-30T10:00:00Z' });
+    await requestInterview(interviewPath, 403, { origin, cookie: staffHeaders.cookie }, 'POST', schedule);
+    const created = (await requestInterview(interviewPath, 201, staffHeaders, 'POST', { ...schedule, recordedById: ceo.id })).data;
+    assert.equal(created.recordedById, staff.id);
+    assert.equal(created.result, null);
+    assert.equal(created.completedAt, null);
+
+    // The application workspace sends the posting value from a select as a string.
+    const later = (await requestInterview(interviewPath, 201, headers, 'POST', {
+      ...schedule, jobPostingId: String(activePosting.id), scheduledAt: '2026-12-05T05:00:00+05:45',
+    })).data;
+    await requestInterview(interviewPath, 201, staffHeaders, 'POST', { ...schedule, scheduledAt: end });
+
+    const firstPage = await requestInterview(listPath(), 200);
+    assert.equal(firstPage.total, 2, 'the start is included and the end is excluded');
+    assert.equal(firstPage.page, 1);
+    assert.equal(firstPage.pageSize, 1);
+    assert.equal(firstPage.data[0].id, created.id);
+    assert.equal(firstPage.data[0].application.applicationCode, applicationCode);
+    assert.equal(firstPage.data[0].jobPosting.demand.link.company.name, activeCompany.name);
+    assert.equal('salaryAmount' in firstPage.data[0].jobPosting, false);
+    listParams.set('page', '2');
+    assert.equal((await requestInterview(listPath(), 200, headers)).data[0].id, later.id);
+    listParams.set('page', '1');
+    listParams.set('pageSize', '200');
+    for (const q of ['finance smoke', applicationCode, jobTitle.name, activeCompany.name, activeAgency.name]) {
+      listParams.set('q', q);
+      assert.ok((await requestInterview(listPath(), 200)).data.some((row: { id: number }) => row.id === created.id), `calendar search by ${q}`);
+    }
+    listParams.set('q', 'No such applicant ' + suffix);
+    assert.equal((await requestInterview(listPath(), 200)).total, 0);
+    listParams.set('to', start);
+    await requestInterview(listPath(), 400);
+
+    const updatePath = `/interviews/${created.id}`;
+    await requestInterview(updatePath, 400, staffHeaders, 'PATCH', { scheduledAt: 'tomorrow' });
+    const rescheduledAt = '2026-12-05T08:00:00.000Z';
+    const moved = (await requestInterview(updatePath, 200, staffHeaders, 'PATCH', { scheduledAt: rescheduledAt })).data;
+    assert.equal(moved.scheduledAt, rescheduledAt);
+    assert.equal(moved.notes, schedule.notes);
+    const pending = (await requestInterview(updatePath, 200, staffHeaders, 'PATCH', { result: 'PENDING' })).data;
+    assert.ok(pending.completedAt);
+    for (const result of ['SELECTED', 'NOT_SELECTED']) {
+      const changed = (await requestInterview(updatePath, 200, headers, 'PATCH', { result })).data;
+      assert.equal(changed.result, result);
+      assert.equal(changed.completedAt, pending.completedAt);
+      assert.equal(changed.scheduledAt, rescheduledAt);
+    }
+    const cleared = (await requestInterview(updatePath, 200, staffHeaders, 'PATCH', { result: null })).data;
+    assert.equal(cleared.result, null);
+    assert.equal(cleared.completedAt, null);
+    const workspace = (await requestInterview(`/applications/${financeApplication.id}`, 200)).data;
+    assert.ok(workspace.interviews.some((row: { id: number }) => row.id === created.id));
+    const interviewEvents = workspace.timelineEvents.filter((event: { eventType: string }) => event.eventType.startsWith('INTERVIEW_'));
+    assert.equal(interviewEvents.filter((event: { eventType: string }) => event.eventType === 'INTERVIEW_SCHEDULED').length, 4);
+    assert.equal(interviewEvents.filter((event: { eventType: string }) => event.eventType === 'INTERVIEW_RESCHEDULED').length, 1);
+    assert.equal(interviewEvents.filter((event: { eventType: string }) => event.eventType === 'INTERVIEW_RESULT_UPDATED').length, 4);
+
     const chargeResponse = await fetch(`${base}/api/finance/additional-charges`, { method: 'POST', headers: { ...staffHeaders, 'content-type': 'application/json' }, body: JSON.stringify({ applicationId: financeApplication.id, description: 'Medical processing', amount: 2500, currency: 'NPR', status: 'APPROVED' }) });
     assert.equal(chargeResponse.status, 201, 'staff can add an independent application charge');
     const charge = ((await chargeResponse.json()) as { data: { id: number; status: string } }).data;

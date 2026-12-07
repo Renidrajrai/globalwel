@@ -1,0 +1,263 @@
+# Finance API
+
+See [[Finance and Payments]] for the user action and business purpose, and [[Requests and Permissions]] for session, CSRF and standard errors. Path parameters appear in the headings. The source links include the server router and relevant client entry points. Envelope fields describe the top-level response; use the handler for its nested projections.
+
+## POST `/api/finance/payment-plan-templates/:id/activate`
+
+Activate a template after checking percentage totals.
+
+**Access** · Authenticated CEO or STAFF.
+
+**Prisma delegates directly referenced** · `paymentPlanTemplate`.
+
+**Success envelope** · `200 {data}`.
+
+**Handler restrictions** · 404 Payment plan template not found. 400 Active plan stages must total 100 percent.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 24.
+
+## POST `/api/finance/applications/:id/payment-plan`
+
+Snapshot a matching plan and generate installments.
+
+**Access** · Authenticated CEO or STAFF.
+
+**Prisma delegates directly referenced** · `application`, `applicationPaymentPlan`, `paymentPlanTemplate`.
+
+**Success envelope** · `201 {data}`.
+
+**Handler restrictions** · 404 Application not found. 400 Agree a price before creating a payment plan. 409 This application already has a payment plan. 409 The matching payment plan does not total 100 percent.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 35.
+
+## POST `/api/finance/installments/:id/trigger`
+
+Record the installment trigger and due information.
+
+**Access** · Authenticated CEO or STAFF.
+
+**Prisma delegates directly referenced** · `applicationInstallment`, `applicationTimelineEvent`.
+
+**Success envelope** · `200 {data}`.
+
+**Handler restrictions** · 404 Installment not found.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 87.
+
+## POST `/api/finance/payments`
+
+Record a receipt and allocate it to obligations.
+
+**Access** · Authenticated CEO or STAFF.
+
+**JSON body** · `applicationId` (int), `amountReceived` (money), `currency` (currency), `paymentMethod` (text · trimmed.max(50) · optional/null), `transactionReference` (text · trimmed.max(100) · optional/null), `receivedAt` (preprocess((value) => value || undefined, timestamp · optional)), `receiptFileId` (preprocess((value) => value || null, int · nullable)), `allocations` (array(allocationBody).min(1).max(50)).
+
+**Prisma delegates directly referenced** · `application`, `applicationInstallment`, `applicationAdditionalCharge`, `paymentAllocation`, `candidatePayment`.
+
+**Success envelope** · `201 {data}`.
+
+**Handler restrictions** · 400 Amount received must be greater than zero. 400 Allocations must add up to the amount received. 404 Application not found. 400 Payment currency must match the application. 400 An allocation does not belong to this application. 400 Installment currency must match the payment. 400 Only approved charges can receive payments. 400 Charge currency must match the payment. 409 Payment allocation exceeds the remaining amount due for an obligation.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 122.
+
+## POST `/api/finance/additional-charges`
+
+Add an application charge.
+
+**Access** · Authenticated CEO or STAFF.
+
+**JSON body** · `applicationId` (int), `description` (text · trimmed.min(3).max(500)), `amount` (money), `currency` (currency), `status` (enum(['PENDING', 'APPROVED']).default('PENDING')).
+
+**Prisma delegates directly referenced** · `application`, `applicationAdditionalCharge`.
+
+**Success envelope** · `201 {data}`.
+
+**Handler restrictions** · 400 Charge amount must be greater than zero. 404 Application not found. 400 Charge currency must match the application.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 198.
+
+## PATCH `/api/finance/additional-charges/:id`
+
+Change the approval state of a charge.
+
+**Access** · Authenticated CEO or STAFF.
+
+**JSON body** · `status` (enum(['PENDING', 'APPROVED', 'REJECTED'])).
+
+**Prisma delegates directly referenced** · `applicationAdditionalCharge`.
+
+**Success envelope** · `200 {data}`.
+
+**Handler restrictions** · 404 Additional charge not found. 409 A charge with recorded payments cannot be moved out of its payable status.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 215.
+
+## POST `/api/finance/settlements`
+
+Draft a settlement with retained amounts.
+
+**Access** · CEO.
+
+**JSON body** · `applicationId` (int), `reason` (text · trimmed.min(3).max(1000)), `currency` (currency), `lines` (list (see nested validator)).
+
+**Prisma delegates directly referenced** · `application`, `applicationSettlement`, `candidatePayment`.
+
+**Success envelope** · `201 {data}`.
+
+**Handler restrictions** · 404 Application not found. 400 Settlement currency must match the application. 409 A settlement already exists for this application. 409 Payment history contains a different currency; settlement needs review. 400 Deductions cannot exceed the amount received.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 228.
+
+## PUT `/api/finance/settlements/:id`
+
+Revise an editable settlement draft.
+
+**Access** · CEO.
+
+**JSON body** · `reason` (text · trimmed.min(3).max(1000)), `lines` (list (see nested validator)).
+
+**Prisma delegates directly referenced** · `applicationSettlement`, `candidatePayment`, `settlementLine`.
+
+**Success envelope** · `200 {data}`.
+
+**Handler restrictions** · 404 Settlement not found. 409 Only an unapproved settlement draft can be edited. 409 Payment history contains a different currency; settlement needs review. 400 Deductions cannot exceed the amount received.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 263.
+
+## POST `/api/finance/settlements/:id/approve`
+
+Approve a draft for refund processing.
+
+**Access** · CEO.
+
+**Prisma delegates directly referenced** · `applicationSettlement`.
+
+**Success envelope** · `200 {data}`.
+
+**Handler restrictions** · 404 Settlement not found. 409 Only a draft settlement can be approved.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 289.
+
+## POST `/api/finance/refund-payments`
+
+Record a refund against the approved balance.
+
+**Access** · CEO.
+
+**JSON body** · `settlementId` (int), `amountRefunded` (positiveMoney), `currency` (currency), `refundedAt` (preprocess((value) => value || undefined, timestamp · optional)).
+
+**Prisma delegates directly referenced** · `applicationSettlement`, `refundPayment`.
+
+**Success envelope** · `201 {data}`.
+
+**Handler restrictions** · 404 Settlement not found. 409 Approve the settlement before recording refunds. 400 Refund currency must match the settlement. 409 Cumulative refunds cannot exceed the approved refund due.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 307.
+
+## POST `/api/finance/commissions`
+
+Record agreed referral commission.
+
+**Access** · CEO.
+
+**JSON body** · `applicationId` (int), `referralPartnerId` (int), `agreedAmount` (money), `currency` (currency), `status` (text · trimmed.max(30).default('PENDING')), `notes` (text · trimmed.max(1000) · optional/null).
+
+**Prisma delegates directly referenced** · `application`, `partnerCommission`.
+
+**Success envelope** · `201 {data}`.
+
+**Handler restrictions** · 400 Commission partner must match the application referral partner.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 338.
+
+## POST `/api/finance/commissions/:id/payments`
+
+Record a payout against a commission.
+
+**Access** · CEO.
+
+**JSON body** · `amountPaid` (money), `currency` (currency), `paymentMethod` (text · trimmed.max(50) · optional/null), `transactionReference` (text · trimmed.max(100) · optional/null), `paidAt` (preprocess((value) => value || undefined, timestamp · optional)).
+
+**Prisma delegates directly referenced** · `partnerCommission`, `commissionPayment`.
+
+**Success envelope** · `201 {data}`.
+
+**Handler restrictions** · 404 Commission not found. 400 Payment currency must match the commission.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 355.
+
+## POST `/api/finance/company-expenses`
+
+Record a company or application expense.
+
+**Access** · CEO.
+
+**JSON body** · `applicationId` (preprocess((value) => value || null, int · nullable)), `expenseCategoryId` (int), `description` (text · trimmed.min(3).max(500)), `payee` (text · trimmed.max(200) · optional/null), `amount` (money), `currency` (currency), `expenseDate` (date), `expenseFrequency` (text · trimmed.max(50) · optional/null), `paymentStatus` (text · trimmed.min(2).max(50)), `paidAt` (preprocess((value) => value || null, date · nullable)), `paymentMethod` (text · trimmed.max(50) · optional/null), `reference` (text · trimmed.max(100) · optional/null), `receiptFileId` (preprocess((value) => value || null, int · nullable)).
+
+**Prisma delegates directly referenced** · `expenseCategory`, `companyExpense`.
+
+**Success envelope** · `201 {data}`.
+
+**Handler restrictions** · 400 Choose an active expense category. 400 This category requires an application. 400 This category cannot be used for an application.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 379.
+
+## GET `/api/finance/application/:id`
+
+Summarize application balances with role-dependent fields.
+
+**Access** · Authenticated CEO or STAFF.
+
+**Prisma delegates directly referenced** · `application`, `candidatePayment`, `paymentAllocation`, `refundPayment`, `applicationAdditionalCharge`, `applicationSettlement`, `partnerCommission`.
+
+**Success envelope** · `200 {data}`.
+
+**Handler restrictions** · 404 Application not found.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 413.
+
+## GET `/api/finance/overview`
+
+Load the CEO financial overview.
+
+**Access** · CEO.
+
+**Prisma delegates directly referenced** · `candidatePayment`, `companyExpense`, `partnerCommission`, `refundPayment`, `applicationSettlement`.
+
+**Success envelope** · `200 {data}`.
+
+Client files referencing this path · `web/src/pages/ops.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 456.
+
+## Source references
+
+[finance.ts](<../../api/src/routes/finance.ts>) · [ops.tsx](<../../web/src/pages/ops.tsx>)

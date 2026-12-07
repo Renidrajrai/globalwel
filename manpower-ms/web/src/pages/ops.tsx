@@ -138,7 +138,7 @@ const requiredDocumentStages: { type: string; label: string; stage: (data: any) 
   { type: 'PASSPORT', label: 'Passport', stage: () => true },
   { type: 'PCC', label: 'Police clearance', stage: (data) => Boolean(data.selectedJobPostingId) },
   { type: 'MEDICAL', label: 'Medical certificate', stage: (data) => Boolean(data.selectedJobPostingId) },
-  { type: 'OFFER', label: 'Offer letter', stage: (data) => (data.interviews ?? []).some((item: any) => /pass|select|success|accept/i.test(item.result ?? '')) },
+  { type: 'OFFER', label: 'Offer letter', stage: (data) => (data.interviews ?? []).some((item: any) => !/^(not[ _-]|un|reject|fail|declin)/i.test((item.result ?? '').trim()) && /pass|select|success|accept/i.test(item.result ?? '')) },
   { type: 'WORK PERMIT', label: 'Work permit', stage: (data) => (data.documents ?? []).some((doc: any) => /offer/i.test(doc.documentType) && doc.verificationStatus === 'VERIFIED') },
 ];
 
@@ -1239,9 +1239,9 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
           title: 'Schedule interview',
           path: `/intake/applications/${id}/interviews`,
           fields: [
-            { name: 'jobPostingId', label: 'Posting', type: 'select', options: preferences.map((item: any) => ({ value: String(item.jobPostingId), label: item.jobPosting?.jobTitle?.name || `Posting #${item.jobPostingId}` })) },
+            { name: 'jobPostingId', label: 'Posting', type: 'select', required: true, options: preferences.map((item: any) => ({ value: String(item.jobPostingId), label: item.jobPosting?.jobTitle?.name || `Posting #${item.jobPostingId}` })) },
             { name: 'roundType', label: 'Round', required: true },
-            { name: 'scheduledAt', label: 'Scheduled at', placeholder: '2026-12-01T10:00:00Z' },
+            { name: 'scheduledAt', label: 'Scheduled at', required: true, placeholder: '2026-12-01T10:00:00Z' },
             { name: 'result', label: 'Result' },
             { name: 'notes', label: 'Notes', type: 'textarea' },
           ],
@@ -1359,7 +1359,7 @@ function InterviewUpdateDialog({ interview, onSaved }: { interview: any; onSaved
             { name: 'notes', label: 'Notes', type: 'textarea' },
           ],
         }}
-        initial={{ completedAt: interview.completedAt ? dateTime(interview.completedAt) : '', result: interview.result, notes: interview.notes }}
+        initial={{ completedAt: interview.completedAt ?? '', result: interview.result, notes: interview.notes }}
         onClose={() => setOpen(false)}
         onSaved={() => { setOpen(false); onSaved(); }}
       />

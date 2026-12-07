@@ -356,22 +356,192 @@ intakeRouter.post('/applications/:id/candidate-documents', h(async (req, res) =>
   res.status(201).json({ data: serialize(row) });
 }));
 
+const interviewTimestamp = z.iso.datetime({ offset: true });
+const interviewResult = z.string().trim().max(100).transform((value) => value || null).nullish();
+const interviewQuery = z.string().trim().max(200).default('');
+const applicantSelect = { id: true, candidateCode: true, firstName: true, lastName: true, phone: true } satisfies Prisma.CandidateSelect;
+const interviewPostingSelect = {
+  id: true,
+  jobTitle: { select: { name: true } },
+  demand: {
+    select: {
+      demandReference: true,
+      link: { select: { company: { select: { name: true } }, agency: { select: { name: true } } } },
+    },
+  },
+} satisfies Prisma.JobPostingSelect;
+
+function applicantSearch(term: string): Prisma.ApplicationWhereInput {
+  const contains = (value: string) => ({ contains: value, mode: Prisma.QueryMode.insensitive });
+  return {
+    OR: [
+      { applicationCode: contains(term) },
+      { candidate: { candidateCode: contains(term) } },
+      { candidate: { phone: contains(term) } },
+      { candidate: { AND: term.split(/\s+/).map((part) => ({
+        OR: [{ firstName: contains(part) }, { lastName: contains(part) }],
+      })) } },
+    ],
+  };
+}
+
+intakeRouter.get('/interviews', h(async (req, res) => {
+  const { from, to, q, page, pageSize } = parse(z.object({
+    from: interviewTimestamp,
+    to: interviewTimestamp,
+    q: interviewQuery,
+    page: int.max(100000).default(1),
+    pageSize: int.max(200).default(200),
+  }), req.query);
+  const start = new Date(from);
+  const end = new Date(to);
+  if (start >= end) throw new HttpError(400, 'The end date must be after the start date.', { to: 'Invalid date range.' });
+
+  const where: Prisma.ApplicationInterviewWhereInput = { scheduledAt: { gte: start, lt: end } };
+  if (q) {
+    const term = { contains: q, mode: Prisma.QueryMode.insensitive };
+    where.OR = [
+      { application: applicantSearch(q) },
+      { jobPosting: { jobTitle: { name: term } } },
+      { jobPosting: { demand: { link: { company: { name: term } } } } },
+      { jobPosting: { demand: { link: { agency: { name: term } } } } },
+    ];
+  }
+
+  const [rows, total] = await prisma.$transaction([
+    prisma.applicationInterview.findMany({
+      where,
+      select: {
+        id: true, applicationId: true, jobPostingId: true, roundType: true,
+        scheduledAt: true, completedAt: true, result: true, notes: true,
+        application: { select: { id: true, applicationCode: true, candidate: { select: applicantSelect } } },
+        jobPosting: { select: interviewPostingSelect },
+      },
+      orderBy: [{ scheduledAt: 'asc' }, { id: 'asc' }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+    prisma.applicationInterview.count({ where }),
+  ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  res.json({ data: serialize(rows), total, page, pageSize });
+}));
+
+const interviewPage = z.object({
+  q: interviewQuery, page: int.max(100000).default(1), pageSize: int.max(200).default(50),
+});
+
+intakeRouter.get('/interview-demands', h(async (req, res) => {
+  const { q, page, pageSize } = parse(interviewPage, req.query);
+  const term = { contains: q, mode: Prisma.QueryMode.insensitive };
+  const where: Prisma.DemandWhereInput = q ? { OR: [
+    { demandReference: term }, { externalReference: term }, { link: { company: { name: term } } },
+    { link: { agency: { name: term } } }, { jobPostings: { some: { jobTitle: { name: term } } } },
+  ] } : {};
+  const [data, total] = await prisma.$transaction([
+    prisma.demand.findMany({ where, skip: (page - 1) * pageSize, take: pageSize, orderBy: { id: 'desc' },
+      select: { id: true, demandReference: true, externalReference: true, link: interviewPostingSelect.demand.select.link,
+        jobPostings: { select: { jobTitle: { select: { name: true } } } } } }),
+    prisma.demand.count({ where }),
+  ]);
+  res.json({ data, total });
+}));
+
+function eligibleApplications(jobPostingId: number): Prisma.ApplicationWhereInput {
+  return { OR: [{ selectedJobPostingId: jobPostingId }, { preferences: { some: { jobPostingId } } }] };
+}
+
+async function checkDemandPosting(tx: Prisma.TransactionClient, demandId: number, jobPostingId: number) {
+  const demand = await tx.demand.findUnique({ where: { id: demandId }, select: { jobPostings: { select: { id: true }, take: 2 } } });
+  if (!demand) throw new HttpError(404, 'Demand not found.');
+  if (demand.jobPostings.length !== 1) throw new HttpError(409, 'The Demand must have exactly one job posting.');
+  if (demand.jobPostings[0].id !== jobPostingId) throw new HttpError(400, 'Posting does not belong to this Demand.');
+}
+
+intakeRouter.get('/interview-demands/:id/applicants', h(async (req, res) => {
+  const { jobPostingId, q, page, pageSize } = parse(interviewPage.extend({ jobPostingId: int }), req.query);
+  const where = { AND: [eligibleApplications(jobPostingId), q ? applicantSearch(q) : {}] };
+  const result = await prisma.$transaction(async tx => {
+    await checkDemandPosting(tx, idOf(req.params.id), jobPostingId);
+    const rows = await tx.application.findMany({ where, orderBy: { id: 'asc' }, take: pageSize, skip: (page - 1) * pageSize,
+      select: { id: true, applicationCode: true, status: true, candidate: { select: { ...applicantSelect,
+        _count: { select: { passports: true } } } }, _count: { select: { interviews: { where: { jobPostingId } } } } } });
+    return { total: await tx.application.count({ where }), data: rows.map(({ id, candidate, _count, ...rest }) => {
+      const { _count: documents, ...identity } = candidate;
+      return { applicationId: id, ...rest, candidate: identity, hasPassport: documents.passports > 0, previousInterviewCount: _count.interviews };
+    }) };
+  }, { isolationLevel: 'RepeatableRead' });
+  res.json(result);
+}));
+
+intakeRouter.post('/interviews/bulk', h(async (req, res) => {
+  const { demandId, jobPostingId, applicationIds, roundType, scheduledAt, notes } = parse(z.object({
+    demandId: int, jobPostingId: int, applicationIds: z.array(int).min(1).refine(ids => new Set(ids).size === ids.length, 'Duplicate application.'),
+    roundType: z.enum(['Employer interview', 'Technical interview', 'Final interview']),
+    scheduledAt: interviewTimestamp, notes: z.string().trim().max(1000).nullish(),
+  }), req.body);
+  const performedById = actorId(req);
+  const createdCount = await prisma.$transaction(async tx => {
+    await checkDemandPosting(tx, demandId, jobPostingId);
+    const count = await tx.application.count({ where: { id: { in: applicationIds }, ...eligibleApplications(jobPostingId) } });
+    if (count !== applicationIds.length) throw new HttpError(400, 'One or more applications do not belong to this posting.');
+    const created = await tx.applicationInterview.createMany({ data: applicationIds.map(applicationId => ({
+      applicationId, jobPostingId, recordedById: performedById, roundType, scheduledAt: new Date(scheduledAt), notes,
+    })) });
+    await tx.applicationTimelineEvent.createMany({ data: applicationIds.map(applicationId => ({
+      applicationId, performedById, eventType: 'INTERVIEW_SCHEDULED', title: roundType,
+    })) });
+    return created.count;
+  }, { isolationLevel: 'Serializable' });
+  res.status(201).json({ success: true, createdCount });
+}));
+
+intakeRouter.get('/interview-options', h(async (req, res) => {
+  const { q } = parse(z.object({ q: interviewQuery }), req.query);
+  if (q.length < 2) return res.json({ data: [] });
+  const applications = await prisma.application.findMany({
+    where: applicantSearch(q),
+    select: {
+      id: true, applicationCode: true, status: true, selectedJobPostingId: true,
+      candidate: { select: applicantSelect },
+      preferences: {
+        orderBy: [{ preferenceOrder: 'asc' }, { jobPostingId: 'asc' }],
+        select: { jobPostingId: true, preferenceOrder: true, jobPosting: { select: interviewPostingSelect } },
+      },
+    },
+    orderBy: { id: 'desc' },
+    take: 20,
+  });
+  res.json({ data: applications });
+}));
+
 intakeRouter.post('/applications/:id/interviews', h(async (req, res) => {
   const body = parse(z.object({
-    jobPostingId: z.preprocess((value) => value || null, int.nullable()),
+    jobPostingId: int,
     roundType: z.string().trim().min(2).max(50),
-    scheduledAt: z.preprocess((value) => value || null, timestamp.nullable()),
-    result: z.string().trim().max(100).nullish(),
+    scheduledAt: interviewTimestamp,
+    result: interviewResult,
     notes: z.string().trim().max(1000).nullish(),
   }), req.body);
   const applicationId = idOf(req.params.id);
+  const performedById = actorId(req);
   const interview = await prisma.$transaction(async (tx) => {
+    const application = await tx.application.findUnique({
+      where: { id: applicationId },
+      select: { preferences: { where: { jobPostingId: body.jobPostingId }, select: { jobPostingId: true } } },
+    });
+    if (!application) throw new HttpError(404, 'Application not found.');
+    if (!application.preferences.length)
+      throw new HttpError(400, 'Choose one of the recorded job preferences.', { jobPostingId: 'Not a preference.' });
+
     const row = await tx.applicationInterview.create({ data: {
       applicationId, jobPostingId: body.jobPostingId, roundType: body.roundType,
-      scheduledAt: body.scheduledAt ? new Date(body.scheduledAt) : null,
-      result: body.result ?? null, notes: body.notes ?? null, recordedById: actorId(req),
+      scheduledAt: new Date(body.scheduledAt),
+      completedAt: body.result ? new Date() : null,
+      result: body.result ?? null, notes: body.notes ?? null, recordedById: performedById,
     } });
-    await tx.applicationTimelineEvent.create({ data: { applicationId, performedById: actorId(req), eventType: 'INTERVIEW_SCHEDULED', title: body.roundType } });
+    await tx.applicationTimelineEvent.create({ data: {
+      applicationId, performedById, eventType: 'INTERVIEW_SCHEDULED', title: body.roundType,
+    } });
     return row;
   });
   res.status(201).json({ data: serialize(interview) });
@@ -379,15 +549,54 @@ intakeRouter.post('/applications/:id/interviews', h(async (req, res) => {
 
 intakeRouter.patch('/interviews/:id', h(async (req, res) => {
   const body = parse(z.object({
-    completedAt: z.preprocess((value) => value || null, timestamp.nullable()),
-    result: z.string().trim().max(100).nullish(),
+    scheduledAt: interviewTimestamp.nullable().optional(),
+    completedAt: interviewTimestamp.nullable().optional(),
+    result: interviewResult,
     notes: z.string().trim().max(1000).nullish(),
   }), req.body);
-  const interview = await prisma.applicationInterview.update({ where: { id: idOf(req.params.id) }, data: {
-    completedAt: body.completedAt ? new Date(body.completedAt) : null,
-    result: body.result ?? null,
-    notes: body.notes ?? null,
-  } });
+  const id = idOf(req.params.id);
+  const performedById = actorId(req);
+  const interview = await prisma.$transaction(async (tx) => {
+    const current = await tx.applicationInterview.findUnique({ where: { id } });
+    if (!current) throw new HttpError(404, 'Interview not found.');
+
+    const data: Prisma.ApplicationInterviewUpdateManyMutationInput = {};
+    if (body.scheduledAt !== undefined) data.scheduledAt = body.scheduledAt ? new Date(body.scheduledAt) : null;
+    if (body.notes !== undefined) data.notes = body.notes;
+    if (body.result !== undefined || body.completedAt !== undefined) {
+      const completedAt = body.completedAt === undefined
+        ? current.completedAt
+        : body.completedAt && new Date(body.completedAt);
+      // A completion date on its own is how the application workspace records a pending decision.
+      const result = body.result === undefined
+        ? current.result || (completedAt ? 'PENDING' : null)
+        : body.result;
+      data.result = result;
+      data.completedAt = result ? completedAt ?? current.completedAt ?? new Date() : null;
+    }
+
+    if (!Object.keys(data).length) return current;
+    const updated = await tx.applicationInterview.updateMany({
+      where: { id, scheduledAt: current.scheduledAt, completedAt: current.completedAt, result: current.result, notes: current.notes },
+      data,
+    });
+    if (!updated.count) throw new HttpError(409, 'This interview was updated. Reload it and try again.');
+    const row = await tx.applicationInterview.findUniqueOrThrow({ where: { id } });
+    const event = { applicationId: current.applicationId, performedById };
+    if (current.scheduledAt?.getTime() !== row.scheduledAt?.getTime()) {
+      await tx.applicationTimelineEvent.create({ data: {
+        ...event, eventType: 'INTERVIEW_RESCHEDULED', title: 'Interview rescheduled',
+        description: row.scheduledAt?.toISOString() ?? 'Schedule cleared',
+      } });
+    }
+    if (current.result !== row.result || current.completedAt?.getTime() !== row.completedAt?.getTime()) {
+      await tx.applicationTimelineEvent.create({ data: {
+        ...event, eventType: 'INTERVIEW_RESULT_UPDATED', title: 'Interview outcome updated',
+        description: row.result ?? 'Scheduled',
+      } });
+    }
+    return row;
+  });
   res.json({ data: serialize(interview) });
 }));
 
