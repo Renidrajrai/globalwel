@@ -3,19 +3,16 @@ import { RequireAuth, RequireRole } from './auth/RequireAuth';
 import { AppShell } from './components/AppShell';
 import HomePage, { AttentionPage } from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
-import {
-  ApplicationsPage,
-  ApplicationDetailPage,
-  ApplicationWorkspacePage,
-  AuditPage,
-  CandidatesPage,
-  CandidateDetailPage,
-  FinancePage,
-  UsersPage,
-} from './pages/ops';
+import { CandidatesPage } from './pages/applicants/ApplicantsPage';
+import { CandidateDetailPage } from './pages/applicants/ApplicantDetailPage';
+import { ApplicationsPage } from './pages/applications/ApplicationsPage';
+import { ApplicationDetailPage, ApplicationWorkspacePage } from './pages/applications/ApplicationDetailPage';
+import { FinancePage } from './pages/finance/FinancePage';
+import { UsersPage } from './pages/administration/UsersPage';
+import { AuditPage } from './pages/administration/ActivityRecordPage';
 import { AgenciesPage, CompaniesPage } from './pages/BusinessPages';
 import { JobTitlesPage, DemandDetailPage, DemandsPage } from './pages/DemandPages';
-import IntakePage from './pages/IntakePage';
+import RegisterApplicantPage from './pages/applicants/RegisterApplicantPage';
 import InterviewsPage, { ScheduleInterviewsPage } from './pages/InterviewsPage';
 
 function NotFound() {
@@ -45,7 +42,7 @@ export default function App() {
           <Route path="interviews" element={<InterviewsPage />} />
           <Route path="applications/:id" element={<ApplicationDetailPage />} />
           <Route path="applications/:id/stats" element={<ApplicationWorkspacePage />} />
-          <Route path="intake" element={<IntakePage />} />
+          <Route path="intake" element={<RegisterApplicantPage />} />
           <Route path="countries" element={<Navigate to="/agencies?manageCountries=1" replace />} />
           <Route path="countries/:id" element={<Navigate to="/agencies?manageCountries=1" replace />} />
           <Route path="agencies/:agencyId/companies/:companyId" element={<CompaniesPage />} />

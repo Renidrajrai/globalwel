@@ -1,18 +1,18 @@
-import { statusLabel } from '../lib/labels';
+import { statusLabel } from '../../lib/labels';
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { useAuth } from '../auth/AuthContext';
-import { Button } from '../components/Button';
-import { Field } from '../components/Field';
+import { useAuth } from '../../auth/AuthContext';
+import { Button } from '../../components/Button';
+import { Field } from '../../components/Field';
 import {
   EmptyState,
   ErrorState,
   PageHeader,
   SkeletonRows,
   StatusBadge,
-} from '../components/ui';
-import { ApiError, api, downloadFile, uploadFile } from '../lib/api';
+} from '../../components/ui';
+import { ApiError, api, downloadFile, uploadFile } from '../../lib/api';
 
 type Step = 1 | 2 | 3 | 4;
 
@@ -236,7 +236,7 @@ function StepProgress({ current }: { current: Step }) {
   );
 }
 
-export default function IntakePage() {
+export default function RegisterApplicantPage() {
   const { can, isCeo } = useAuth();
   const allowed = can('CEO', 'STAFF');
 
