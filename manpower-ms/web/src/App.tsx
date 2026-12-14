@@ -1,7 +1,7 @@
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { RequireAuth, RequireRole } from './auth/RequireAuth';
 import { AppShell } from './components/AppShell';
-import HomePage from './pages/HomePage';
+import HomePage, { AttentionPage } from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import {
   ApplicationsPage,
@@ -14,7 +14,7 @@ import {
   UsersPage,
 } from './pages/ops';
 import { AgenciesPage, CompaniesPage } from './pages/BusinessPages';
-import { DemandDetailPage, DemandsPage } from './pages/DemandPages';
+import { JobTitlesPage, DemandDetailPage, DemandsPage } from './pages/DemandPages';
 import IntakePage from './pages/IntakePage';
 import InterviewsPage, { ScheduleInterviewsPage } from './pages/InterviewsPage';
 
@@ -36,7 +36,7 @@ export default function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route element={<RequireAuth />}>
         <Route element={<AppShell />}>
-          <Route index element={<HomePage />} />
+          <Route index element={<HomePage />} /><Route path="attention/:kind" element={<AttentionPage/>}/>
           <Route path="candidates" element={<CandidatesPage />} />
           <Route path="candidates/:id" element={<CandidateDetailPage />} />
           <Route path="applicants" element={<Navigate to="/candidates" replace />} />
@@ -46,13 +46,14 @@ export default function App() {
           <Route path="applications/:id" element={<ApplicationDetailPage />} />
           <Route path="applications/:id/stats" element={<ApplicationWorkspacePage />} />
           <Route path="intake" element={<IntakePage />} />
-          <Route path="countries" element={<Navigate to="/demands?manageCountries=1" replace />} />
-          <Route path="countries/:id" element={<Navigate to="/demands?manageCountries=1" replace />} />
+          <Route path="countries" element={<Navigate to="/agencies?manageCountries=1" replace />} />
+          <Route path="countries/:id" element={<Navigate to="/agencies?manageCountries=1" replace />} />
           <Route path="agencies/:agencyId/companies/:companyId" element={<CompaniesPage />} />
           <Route path="agencies" element={<AgenciesPage />} />
           <Route path="agencies/:id" element={<AgenciesPage />} />
           <Route path="companies" element={<CompaniesPage />} />
           <Route path="companies/:id" element={<CompaniesPage />} />
+          <Route path="job-titles" element={<JobTitlesPage />} />
           <Route path="demands" element={<DemandsPage />} />
           <Route path="demands/:id" element={<DemandDetailPage />} />
           <Route path="agents" element={<Navigate to="/agencies" replace />} />

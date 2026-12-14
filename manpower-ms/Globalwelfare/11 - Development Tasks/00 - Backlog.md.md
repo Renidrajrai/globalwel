@@ -50,6 +50,15 @@
     
 - [[GW-INT-001D - Acceptance and Test Plan]]
     
+### GW-INT-002 — Interview Page Polish
+
+- **Status:** Ready for implementation
+    
+- **Priority:** Small
+    
+- **Task:** Improve Demand hover/selected states, add a Back to Interviews button, enlarge Interview Details and add View Application, and fix the Today calendar button.
+    
+- **Specification:** [[GW-INT-002 - Interview Page Polish]]
 
 **Completion rule:** Do not move this task to Completed until implementation, backend verification, frontend verification and the complete scheduling workflow have been tested.
 GW-INT-001 remains active. Demand-first implementation is in the local working tree. Live API and browser acceptance await a reachable development database and frontend.

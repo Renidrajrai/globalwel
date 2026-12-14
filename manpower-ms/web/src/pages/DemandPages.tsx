@@ -1,6 +1,8 @@
+import { CurrencySelect } from '../components/CurrencySelect';
+import { FormBackdrop } from '../components/FormBackdrop';
 
 import { useState, type JSX, type ReactNode } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { Button } from '../components/Button';
 import { ListPage } from '../components/engines';
@@ -84,7 +86,7 @@ function DemandCreate({
   onSaved,
 }: {
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (id:number) => void;
 }): JSX.Element {
   const options = useJson<Options>('/catalogue/options');
 
@@ -98,6 +100,13 @@ function DemandCreate({
   const [busy, setBusy] = useState(false);
   const [showValidation, setShowValidation] = useState(false);
 
+  const [newTitle,setNewTitle] = useState<string|null>(null);
+  const [addedTitles,setAddedTitles] = useState<{id:number;name:string}[]>([]);
+  async function addTitle(){
+    if(!newTitle?.trim() || busy)return;
+    setBusy(true);setError('');
+    try{const {data}=await api<{data:{id:number;name:string}}>('/resource/job-titles',{method:'POST',body:{name:newTitle.trim()}});setAddedTitles(list=>[...list,data]);setPosting({jobTitleId:String(data.id)});setNewTitle(null);}catch(err){setError(err instanceof Error?err.message:'Could not add this title. Try again.');}finally{setBusy(false)}
+  }
   const posting = postings[0] ?? emptyPosting();
 
   const setPosting = (patch: Partial<DraftPosting>) => {
@@ -172,7 +181,7 @@ function DemandCreate({
 
   function validationMessage() {
     if (!stepOneValid) {
-      return 'Choose a company and agency, then check the demand dates.';
+      return 'Choose an agency and company, then check the job order dates.';
     }
 
     if (!jobValid) {
@@ -180,7 +189,7 @@ function DemandCreate({
     }
 
     if (!priceValid) {
-      return 'Enter a valid standard price, currency and effective date.';
+      return 'Enter the total price, currency and the date the price starts.';
     }
 
     return '';
@@ -210,7 +219,7 @@ function DemandCreate({
     setBusy(true);
 
     try {
-      await api('/catalogue/demands/with-postings', {
+      const result=await api<{data:{id:number}}>('/catalogue/demands/with-postings', {
         method: 'POST',
         body: {
           linkId: Number(linkId),
@@ -238,7 +247,7 @@ function DemandCreate({
         },
       });
 
-      onSaved();
+      onSaved(result.data.id);
     } catch (e) {
       setError(
         e instanceof ApiError
@@ -251,16 +260,14 @@ function DemandCreate({
   }
 
   return (
-    <div
+    <FormBackdrop
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-6"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget && !busy) onClose();
-      }}
+      onClose={onClose} busy={busy}
     >
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Create demand"
+        aria-label="Create job order"
         className="flex max-h-[94vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-line bg-bg shadow-2xl"
       >
         {/* Header */}
@@ -271,7 +278,7 @@ function DemandCreate({
                 New record
               </p>
               <h2 className="mt-1 text-xl font-semibold text-fg">
-                Create a demand
+                Create a job order
               </h2>
               <p className="mt-1 text-sm text-muted">
                 Add the company requirement, job details and agreed price.
@@ -349,10 +356,10 @@ function DemandCreate({
                 <div className="space-y-5">
                   <div>
                     <h3 className="text-lg font-semibold text-fg">
-                      Which company and agency is this for?
+                      Which agency and company is this job order for?
                     </h3>
                     <p className="mt-1 text-sm text-muted">
-                      Select an existing active relationship. A demand must be
+                      {!options.data?.links.length && <Link className="underline" to="/agencies">Add an agency and company</Link>} A job order must be
                       connected to a company and an overseas agency.
                     </p>
                   </div>
@@ -454,13 +461,14 @@ function DemandCreate({
                           }
                         >
                           <option value="">Select a job title</option>
-                          {(options.data?.jobTitles ?? []).map((title) => (
+                          {[...(options.data?.jobTitles ?? []), ...addedTitles].map((title) => (
                             <option key={title.id} value={title.id}>
                               {title.name}
                             </option>
                           ))}
                         </select>
                       </label>
+                      <div>{newTitle===null ? <Button type="button" variant="ghost" onClick={()=>setNewTitle("")}>+ Add new job title</Button> : <><label>New job title<input className={fieldClass} value={newTitle} onChange={e=>setNewTitle(e.target.value)} /></label><Button type="button" disabled={busy || !newTitle.trim()} onClick={addTitle}>Save title</Button></>}</div>
 
                       <label className="block text-sm font-semibold text-fg">
                         Destination country
@@ -516,8 +524,7 @@ function DemandCreate({
 
                         <label className="block text-sm font-semibold text-fg">
                           Currency
-                          <input
-                            maxLength={3}
+                          <CurrencySelect
                             className={fieldClass}
                             value={posting.salaryCurrency}
                             onChange={(e) =>
@@ -560,7 +567,7 @@ function DemandCreate({
                 <div className="space-y-5">
                   <div>
                     <h3 className="text-lg font-semibold text-fg">
-                      Set the standard price
+                      Set the total price
                     </h3>
                     <p className="mt-1 text-sm text-muted">
                       Record the price applicable to this job and when it
@@ -579,7 +586,7 @@ function DemandCreate({
 
                     <div className="mt-4 grid gap-4 sm:grid-cols-2">
                       <label className="block text-sm font-semibold text-fg">
-                        Standard amount
+                        Total price
                         <input
                           type="number"
                           min="0"
@@ -594,8 +601,7 @@ function DemandCreate({
 
                       <label className="block text-sm font-semibold text-fg">
                         Currency
-                        <input
-                          maxLength={3}
+                        <CurrencySelect
                           className={fieldClass}
                           value={posting.currency}
                           onChange={(e) =>
@@ -607,7 +613,7 @@ function DemandCreate({
                       </label>
 
                       <label className="block text-sm font-semibold text-fg">
-                        Effective from
+                        Price valid from
                         <input
                           type="date"
                           className={fieldClass}
@@ -619,7 +625,7 @@ function DemandCreate({
                       </label>
 
                       <label className="block text-sm font-semibold text-fg">
-                        Effective to
+                        Price valid until
                         <span className="ml-1 text-xs font-normal text-muted">
                           Optional
                         </span>
@@ -669,7 +675,7 @@ function DemandCreate({
                         <dt className="text-muted">Job title</dt>
                         <dd className="font-medium text-fg">
                           {nameOf(
-                            options.data?.jobTitles,
+                            [...(options.data?.jobTitles ?? []), ...addedTitles],
                             posting.jobTitleId
                           )}
                         </dd>
@@ -692,7 +698,7 @@ function DemandCreate({
                       </div>
 
                       <div className="flex flex-wrap justify-between gap-2 py-3 text-sm">
-                        <dt className="text-muted">Standard price</dt>
+                        <dt className="text-muted">Total price</dt>
                         <dd className="font-semibold text-fg">
                           {posting.standardAmount
                             ? `${posting.currency} ${posting.standardAmount}`
@@ -713,7 +719,7 @@ function DemandCreate({
                         className={fieldClass}
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
-                        placeholder="Additional information about this demand..."
+                        placeholder="Additional information about this job order..."
                       />
                     </label>
                   </section>
@@ -722,7 +728,7 @@ function DemandCreate({
             </>
           )}
 
-          {showValidation && (
+          {(showValidation || step === 3) && validationMessage() && (
             <p
               role="alert"
               className="mt-4 rounded-lg border border-danger/30 bg-danger/5 px-3 py-3 text-sm text-danger"
@@ -777,16 +783,16 @@ function DemandCreate({
               </Button>
             ) : (
               <Button
-                disabled={busy || options.loading || !!options.error}
+                disabled={busy || options.loading || !!options.error || Boolean(validationMessage())}
                 onClick={() => void save()}
               >
-                {busy ? 'Saving...' : 'Create demand'}
+                {busy ? 'Saving...' : 'Create job order'}
               </Button>
             )}
           </div>
         </div>
       </div>
-    </div>
+    </FormBackdrop>
   );
 }
 
@@ -797,6 +803,7 @@ function DemandCreate({
 export function DemandsPage(): JSX.Element {
   const { can } = useAuth();
 
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const options = useJson<Options>('/catalogue/options');
@@ -810,19 +817,19 @@ export function DemandsPage(): JSX.Element {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Demands"
+        title="Job orders"
         hint="Manage overseas job requirements, vacancies and prices."
         actions={
-          <Button onClick={() => setOpen(true)}>
-            + New Demand
-          </Button>
+          <><Link to="/agencies?manageCountries=1" className="text-primary underline">Manage Countries</Link><Link to="/job-titles" className="text-primary underline">Job titles</Link><Button onClick={() => setOpen(true)}>
+            + New job order
+          </Button></>
         }
       />
 
       <ListPage
         cfg={{
           refreshKey: refresh,
-          title: 'Demands',
+          title: 'Job orders',
           resource: 'demands',
           embedded: true,
           responsive: true,
@@ -889,13 +896,13 @@ export function DemandsPage(): JSX.Element {
               cell: (row: any) => <StatusBadge value={row.status} />,
             },
           ],
-          rowTo: (row: any) => `/demands/${row.id}`,
+          rowTo: (row: any) => `/job orders/${row.id}`,
           rowActions: [
             {
-              label: 'Edit demand',
+              label: 'Edit job order',
               perm: ['CEO', 'STAFF'],
               form: (row: any) => ({
-                title: 'Edit demand',
+                title: 'Edit job order',
                 path: `/resource/demands/${row.id}`,
                 method: 'PATCH' as const,
                 fields: [
@@ -936,15 +943,15 @@ export function DemandsPage(): JSX.Element {
                   : 'Activate demand',
               perm: ['CEO', 'STAFF'],
               method: 'PATCH',
-              path: (row: any) => `/resource/demands/${row.id}`,
+              path: (row: any) => `/resource/job orders/${row.id}`,
               body: (row: any) => ({
                 status: row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
               }),
             },
           ],
           empty: {
-            title: 'No demands yet',
-            hint: 'Create a demand to record a new overseas job requirement.',
+            title: 'No job orders yet',
+            hint: 'Create a job order to record a new overseas job requirement.',
           },
         }}
       />
@@ -952,10 +959,11 @@ export function DemandsPage(): JSX.Element {
       {open && (
         <DemandCreate
           onClose={() => setOpen(false)}
-          onSaved={() => {
+          onSaved={(id) => {
             setOpen(false);
             options.reload();
             setRefresh((value) => value + 1);
+            navigate("/demands/"+id);
           }}
         />
       )}
@@ -1108,10 +1116,10 @@ export function DemandDetailPage(): JSX.Element {
 
       {/* Key information */}
       <dl className="grid gap-3 rounded-2xl border border-line bg-surface p-3 sm:grid-cols-3 sm:p-4">
-        <SummaryMetric label="Job postings" value={rows.length} />
+        <SummaryMetric label="Jobs" value={rows.length} />
         <SummaryMetric label="Total vacancies" value={totalVacancies} />
         <SummaryMetric
-          label="Standard price total"
+          label="Total price total"
           value={
             standardTotals.length ? (
               <div className="flex flex-col gap-1 text-base">
@@ -1138,7 +1146,7 @@ export function DemandDetailPage(): JSX.Element {
 
           <div
             role="tablist"
-            aria-label="Demand details"
+            aria-label="Job order details"
             className="mt-4 flex flex-wrap gap-2"
           >
             <Button
@@ -1178,7 +1186,7 @@ export function DemandDetailPage(): JSX.Element {
                 <OverviewRow label="Company">
                   {link.data?.company?.name || '—'}
                 </OverviewRow>
-                <OverviewRow label="Overseas agency">
+                <OverviewRow label="Foreign agency">
                   {link.data?.agency?.name || '—'}
                 </OverviewRow>
               </dl>
@@ -1275,7 +1283,7 @@ export function DemandDetailPage(): JSX.Element {
                       {current && (
                         <div className="sm:text-right">
                           <p className="text-xs font-medium text-muted">
-                            Current standard price
+                            Current total price
                           </p>
                           <p className="mt-1 text-xl font-semibold tabular-nums text-fg">
                             <Money
@@ -1453,7 +1461,7 @@ export function DemandDetailPage(): JSX.Element {
             })}
 
             {rows.length === 0 && (
-              <EmptyState title="No job postings are recorded for this demand." />
+              <EmptyState title="No jobs are recorded for this job order." />
             )}
           </div>
         )}
@@ -1476,4 +1484,9 @@ export function DemandDetailPage(): JSX.Element {
       )}
     </div>
   );
+}
+
+export function JobTitlesPage(){
+  const fields=[{name:'name',label:'Job title',required:true}];
+  return <ListPage<{id:string;name:string;active:boolean}> cfg={{title:'Job titles',resource:'job-titles',empty:{title:'No job titles found.'},columns:[{header:'Job title',cell:r=>r.name},{header:'Status',cell:r=>r.active?'Active':'Inactive'}],primary:{label:'Add job title',form:{title:'Add job title',path:'/resource/job-titles',fields}},rowActions:[{label:'Edit',initial:r=>({name:r.name}),form:r=>({title:'Edit job title',path:'/resource/job-titles/'+r.id,method:'PATCH',fields})},{label:'Make inactive',when:r=>r.active,method:'PATCH',path:r=>'/resource/job-titles/'+r.id,body:()=>({active:false})}]}} />;
 }

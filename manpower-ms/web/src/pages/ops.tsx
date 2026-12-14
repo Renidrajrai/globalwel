@@ -1,3 +1,7 @@
+import { statusLabel } from '../lib/labels';
+import { CurrencySelect } from '../components/CurrencySelect';
+import { NepalDateTime } from '../components/NepalDateTime';
+import { FormBackdrop } from '../components/FormBackdrop';
 import { useCallback, useEffect, useState, type FormEvent, type JSX, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
@@ -62,11 +66,9 @@ function TabPanel({ label, children }: { label: string; children: ReactNode }): 
 
 function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }): JSX.Element {
   return (
-    <div
+    <FormBackdrop
       className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      onClose={onClose}
     >
       <div role="dialog" aria-modal="true" aria-label={title} className="rise w-full max-w-lg rounded-2xl border border-line bg-bg p-6">
         <div className="flex items-start justify-between gap-4">
@@ -75,8 +77,18 @@ function Dialog({ title, onClose, children }: { title: string; onClose: () => vo
         </div>
         {children}
       </div>
-    </div>
+    </FormBackdrop>
   );
+}
+
+function validityLabel(expiry:string){
+  const today = new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kathmandu'}).format(new Date());
+  const days=(Date.parse(expiry.slice(0,10))-Date.parse(today))/86400000;
+  return days<0?'Expired':days<=30?'Ends soon':'Valid';
+}
+
+function applicationLabel(app: any): string {
+  return [app?.applicationCode, [app?.candidate?.firstName, app?.candidate?.lastName].filter(Boolean).join(' ')].filter(Boolean).join(' / ') || '-';
 }
 
 function DataTable({ headers, minWidth, children }: { headers: string[]; minWidth?: string; children: ReactNode }): JSX.Element {
@@ -145,7 +157,7 @@ const requiredDocumentStages: { type: string; label: string; stage: (data: any) 
 function documentProgress(data: any) {
   const documents = applicationDocuments(data);
   const required = requiredDocumentStages.filter((item) => item.stage(data));
-  const complete = required.filter((item) => documents.some((doc) => doc.isCurrent && doc.documentType.toUpperCase().includes(item.type) && ['VERIFIED', 'UPLOADED'].includes(doc.verificationStatus) && (!doc.expiryDate || String(doc.expiryDate).slice(0, 10) >= new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' }))));
+  const complete = required.filter((item) => documents.some((doc) => doc.isCurrent && (doc.documentType.toUpperCase().includes(item.type) || (item.type === 'PCC' && /^police (report|clearance)/i.test(doc.documentType))) && ['VERIFIED', 'UPLOADED'].includes(doc.verificationStatus) && (!doc.expiryDate || String(doc.expiryDate).slice(0, 10) >= new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' }))));
   return { documents, required, complete: complete.length, outstanding: required.length - complete.length };
 }
 
@@ -189,7 +201,7 @@ function useApiData<T>(path: string) {
 type FormFieldDef = {
   name: string;
   label: string;
-  type?: 'text' | 'number' | 'date' | 'select' | 'textarea' | 'hidden' | 'boolean' | 'password';
+  type?: 'datetime' | 'text' | 'number' | 'date' | 'select' | 'textarea' | 'hidden' | 'boolean' | 'password';
   required?: boolean;
   placeholder?: string;
   help?: string;
@@ -210,6 +222,8 @@ type FormDef = {
 function FormField({ field, value, onChange }: { field: FormFieldDef; value: string | boolean; onChange: (value: string | boolean) => void }): JSX.Element {
   const { data: optionsRows } = useResource<any>(field.optionsResource?.resource ?? '', field.optionsResource?.params, 1, 200);
 
+  if (field.type === 'datetime') return <label>{field.label}<NepalDateTime value={String(value)} onChange={onChange} required={field.required} /></label>;
+  if (field.name === 'currency') return <label>Currency <CurrencySelect value={String(value)} onChange={e=>onChange(e.target.value)} /></label>;
   if (field.type === 'hidden') return <input type="hidden" value={String(value)} readOnly />;
 
   if (field.type === 'boolean') {
@@ -270,7 +284,7 @@ function ApiFormDialog({ open, form, initial, onClose, onSaved }: { open: boolea
   useEffect(() => {
     const next: Record<string, string | boolean> = {};
     for (const field of form?.fields ?? []) {
-      const raw = initial?.[field.name];
+      const raw = initial?.[field.name] ?? (field.name === 'currency' ? 'NPR' : undefined);
       next[field.name] = field.type === 'boolean' ? Boolean(raw) : raw === undefined || raw === null ? '' : String(raw);
     }
     setValues(next);
@@ -361,14 +375,14 @@ export function CandidatesPage(): JSX.Element {
         wideSearch: true,
         preserveQuery: true,
         searchPlaceholder: 'Search code, name or phone',
-        filters: [{ key: 'status', label: 'Status', type: 'select', options: CANDIDATE_STATUSES.map((value) => ({ value, label: value })) }],
+        filters: [{ key: 'status', label: 'Status', type: 'select', options: CANDIDATE_STATUSES.map((value) => ({ value, label: statusLabel(value) })) }],
         columns: [
           { header: 'Applicant', cell: (row: any) => <div><span className="title-4">{candidateName(row)}</span><span className="caption-5 mt-1 block text-muted">{row.candidateCode}</span></div> },
           { header: 'Phone', cell: (row: any) => row.phone || '—' },
           { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
         ],
-        rowTo: (row: any) => `/candidates/${row.id}`,
-        primary: { label: 'New intake', to: '/intake' },
+        rowTo: (row: any) => `/applicants/${row.id}`,
+        primary: { label: 'New register applicant', to: '/intake' },
         empty: { title: 'No applicants yet.' },
       }}
     />
@@ -379,7 +393,8 @@ export function CandidateDetailPage(): JSX.Element {
   const { can } = useAuth();
   const { id } = useParams();
   const { data, loading, error, reload } = useOne<any>('candidates', id);
-  const [tab, setTab] = useState('applications');
+  const [candidateParams] = useSearchParams();
+  const [tab, setTab] = useState(() => candidateParams.get('tab') === 'passports' ? 'passports' : 'applications');
   const [editOpen, setEditOpen] = useState(false);
 
   if (!can('CEO', 'STAFF')) return <AccessDenied />;
@@ -391,7 +406,7 @@ export function CandidateDetailPage(): JSX.Element {
 
   return (
     <div className="min-w-0">
-      <PageHeader title={candidateName(data)} hint={data.candidateCode} actions={<Button onClick={() => setEditOpen(true)}>Edit applicant</Button>} />
+      <PageHeader title={candidateName(data)} hint={data.candidateCode} actions={<><Link className="text-primary underline" to={"/intake?candidateId="+data.id}>New application for this person</Link><Button onClick={() => setEditOpen(true)}>Edit applicant</Button></>} />
       <dl className="mt-2 grid gap-4 sm:grid-cols-2">
         {[
           ['Code', data.candidateCode],
@@ -422,12 +437,12 @@ export function CandidateDetailPage(): JSX.Element {
                 columns: [
                   { header: 'Application', cell: (row: any) => <span className="title-4">{row.applicationCode}</span> },
                   { header: 'Source', cell: (row: any) => row.sourceType },
-                  { header: 'Posting', cell: (row: any) => row.selectedJobPosting?.jobTitle?.name || 'Not selected' },
+                  { header: 'Job', cell: (row: any) => row.selectedJobPosting?.jobTitle?.name || 'Not selected' },
                   { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
                   { header: 'Agreed', cell: (row: any) => <Money amount={row.agreedTotalSnapshot} currency={row.currency} /> },
                 ],
                 rowTo: (row: any) => `/applications/${row.id}`,
-                empty: { title: 'No applications for this candidate.' },
+                empty: { title: 'No applications for this applicant.' },
               }}
             />
           ) : (
@@ -448,7 +463,7 @@ export function CandidateDetailPage(): JSX.Element {
             { name: 'phone', label: 'Phone', required: true },
             { name: 'email', label: 'Email' },
             { name: 'address', label: 'Address', type: 'textarea' },
-            { name: 'status', label: 'Status', type: 'select', options: CANDIDATE_STATUSES.map((value) => ({ value, label: value })) },
+            { name: 'status', label: 'Status', type: 'select', options: CANDIDATE_STATUSES.map((value) => ({ value, label: statusLabel(value) })) },
           ],
         }}
         initial={data}
@@ -550,38 +565,36 @@ export function ApplicationsPage(): JSX.Element {
   const [status, setStatus] = useState('');
   const [sourceType, setSourceType] = useState('');
   const pageSize = 20;
-  const { data, loading, error, reload } = useResource<any>('applications', { q: q.trim() || undefined, status: status || undefined }, 1, 200);
+  const { data: rows, total, loading, error, reload } = useResource<any>('applications', { q: q.trim() || undefined, status: status || undefined, sourceType: sourceType || undefined }, page, pageSize);
 
   if (!can('CEO', 'STAFF')) return <AccessDenied />;
 
-  const rows = (data ?? []).filter((row: any) => !sourceType || row.sourceType === sourceType);
-  const pageCount = Math.max(1, Math.ceil(rows.length / pageSize));
-  const visible = rows.slice((page - 1) * pageSize, page * pageSize);
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
 
   return (
     <div className="min-w-0">
       <PageHeader
         title="Applications"
         hint="Find applications by code, status or source and follow recruitment progress."
-        actions={<Button onClick={() => navigate('/intake')}>New intake</Button>}
+        actions={<Button onClick={() => navigate('/intake')}>New register applicant</Button>}
       />
       <div className="mt-6 flex flex-wrap items-end gap-3">
         <label className="title-4 flex w-full flex-col gap-1 sm:min-w-[24rem] sm:flex-1">
           Search
-          <input value={q} placeholder="Search application code" onChange={(e) => { setQ(e.target.value); setPage(1); }} className={controlClass} />
+          <input value={q} placeholder="Search by name, phone or code" onChange={(e) => { setQ(e.target.value); setPage(1); }} className={controlClass} />
         </label>
         <label className="title-4 flex w-full flex-col gap-1 sm:w-48">
           Status
           <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className={controlClass}>
             <option value="">All</option>
-            {APPLICATION_STATUSES.map((value) => <option key={value} value={value}>{value.replaceAll('_', ' ')}</option>)}
+            {APPLICATION_STATUSES.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
           </select>
         </label>
         <label className="title-4 flex w-full flex-col gap-1 sm:w-48">
           Source
           <select value={sourceType} onChange={(e) => { setSourceType(e.target.value); setPage(1); }} className={controlClass}>
             <option value="">All</option>
-            {SOURCE_TYPES.map((value) => <option key={value} value={value}>{value}</option>)}
+            {SOURCE_TYPES.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}
           </select>
         </label>
         {(q || status || sourceType) && <Button variant="ghost" size="sm" onClick={() => { setQ(''); setStatus(''); setSourceType(''); setPage(1); }}>Clear filters</Button>}
@@ -589,10 +602,10 @@ export function ApplicationsPage(): JSX.Element {
       <div className="mt-4">
         {loading ? <SkeletonRows rows={10} /> : error && !rows.length ? <ErrorState message={error} retry={reload} /> : !rows.length ? <EmptyState title="No applications yet." /> : (
           <DataTable headers={['Application', 'Source', 'Selected posting', 'Status', 'Agreed', 'Closed']}>
-            {visible.map((row: any) => (
+            {rows.map((row: any) => (
               <tr key={row.id} className="border-t border-line">
-                <td className="body-6 p-3"><div><Link className="title-4 underline" to={`/applications/${row.id}`}>{row.applicationCode}</Link><span className="caption-5 mt-1 block text-muted">{candidateName(row.candidate)}</span></div></td>
-                <td className="body-6 p-3">{row.sourceType}</td>
+                <td className="body-6 p-3"><div><Link className="title-4 underline" to={`/applications/${row.id}`}>{candidateName(row.candidate)}</Link><span className="caption-5 mt-1 block text-muted">{row.applicationCode}</span></div></td>
+                <td className="body-6 p-3">{statusLabel(row.sourceType)}</td>
                 <td className="body-6 p-3">{row.selectedJobPosting?.jobTitle?.name || <span className="text-muted">Not selected</span>}</td>
                 <td className="body-6 p-3"><StatusBadge value={row.status} /></td>
                 <td className="body-6 p-3"><Money amount={row.agreedTotalSnapshot} currency={row.currency} /></td>
@@ -605,7 +618,7 @@ export function ApplicationsPage(): JSX.Element {
       {rows.length > 0 && (
         <nav aria-label="Pagination" className="mt-4 flex flex-wrap items-center justify-between gap-3">
           <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>Previous</Button>
-          <span className="caption-5 text-muted">Page {page} of {pageCount} · {rows.length} total</span>
+          <span className="caption-5 text-muted">Page {page} of {pageCount} · {total} total</span>
           <Button variant="secondary" size="sm" disabled={page >= pageCount} onClick={() => setPage((value) => value + 1)}>Next</Button>
         </nav>
       )}
@@ -645,6 +658,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
 
   const [statusOpen, setStatusOpen] = useState(false);
   const [postingOpen, setPostingOpen] = useState(false);
+  const [passportOpen, setPassportOpen] = useState(false);
   const [documentOpen, setDocumentOpen] = useState(false);
   const [candidateDocumentOpen, setCandidateDocumentOpen] = useState(false);
   const [interviewOpen, setInterviewOpen] = useState(false);
@@ -687,6 +701,21 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
   ];
   const active = tabs.find((item) => item.key === tab) ?? tabs[0];
 
+  const steps = [
+    { label: 'Add the passport', done: Boolean(data.usedPassportId), action: () => setPassportOpen(true) },
+    { label: 'Choose the final job', done: Boolean(data.selectedJobPostingId), action: () => workspace && preferences.length ? setPostingOpen(true) : navigate('/applications/' + id + '/stats?tab=recruitment') },
+    { label: 'Create the payment plan', done: Boolean(data.paymentPlan), action: () => workspace ? setTab('finance') : navigate('/applications/' + id + '/stats?tab=finance') },
+    { label: 'Add or renew documents', done: documentSummary.outstanding === 0, action: () => workspace ? setTab('documents') : navigate('/applications/' + id + '/stats?tab=documents') },
+    { label: nextInterview ? 'Open the interview' : 'Schedule the interview', done: Boolean(latestCompletedInterview), action: () => {
+      if (workspace && !nextInterview && preferences.length) setInterviewOpen(true);
+      else if (workspace) setTab('recruitment');
+      else navigate('/applications/' + id + '/stats?tab=interviews');
+    } },
+    { label: 'Mark as sent to company', done: Boolean(data.deployment?.sentToCompanyAt), action: () => setDeploymentOpen(true) },
+    { label: 'Add travel details', done: Boolean(data.deployment?.departedNepalAt), action: () => setDeploymentOpen(true) },
+  ];
+  const next = steps.find(step => !step.done);
+
   async function createPaymentPlan() {
     setActionError('');
     try {
@@ -719,16 +748,21 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
 
       <PageHeader
         title={data.applicationCode}
-        hint={`${candidateName(data.candidate)} · ${data.status.replaceAll('_', ' ')}`}
-        actions={workspace ? undefined : (
+        hint={`${candidateName(data.candidate)} · ${statusLabel(data.status)}`}
+        actions={(
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={() => navigate(`/applications/${id}/stats`)}>Application stats</Button>
-            <Button onClick={() => setStatusOpen(true)}>Change status</Button>
+            {!workspace && <Button variant="secondary" onClick={() => navigate(`/applications/${id}/stats`)}>Application stats</Button>}
+            <details className="rounded-lg border border-line p-2"><summary className="cursor-pointer text-sm">More actions</summary>{!data.closedAt && !data.status.startsWith("CLOSED_") && <Button type="button" variant="ghost" size="sm" onClick={() => setPassportOpen(true)}>Choose passport</Button>}<Button type="button" size="sm" variant="ghost" onClick={() => setStatusOpen(true)}>Change status</Button></details>
           </div>
         )}
       />
 
       {actionError && <p role="alert" className="body-6 mb-4 text-danger">{actionError}</p>}
+      <section className="my-4 rounded-xl border border-line bg-surface p-4">
+        <h2 className="title-3">Next step</h2>
+        {next ? <Button type="button" className="mt-2" onClick={next.action}>{next.label}</Button> : <p>Everything is done</p>}
+        <ul className="mt-3 space-y-1">{steps.map(step => <li key={step.label}><span aria-hidden="true">{step.done ? "✓ " : "○ "}</span><span className="sr-only">{step.done ? "Done. " : "Pending. "}</span>{step.label}</li>)}</ul>
+      </section>
 
       {!workspace && (
         <div className="mt-5 grid gap-4 xl:grid-cols-2">
@@ -741,7 +775,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                 ['Status', <StatusBadge value={data.status} />],
                 ['Applied', dateTime(data.appliedAt)],
                 ['Passport expiry', data.usedPassport ? dateOnly(data.usedPassport.expiryDate) : 'No passport selected'],
-                ['Source', data.sourceType],
+                ['Source', statusLabel(data.sourceType)],
                 ...(data.sourceType === 'REFERRED' ? [['Referred by', referralPartner?.name || '—']] : []),
               ].map(([label, value]) => (
                 <div key={String(label)} className="border-b border-line py-2">
@@ -756,10 +790,10 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
           <section className="rounded-xl border border-line bg-surface p-4">
             <h2 className="title-3">Recruitment progress</h2>
             <dl className="mt-3 grid gap-3 sm:grid-cols-2">
-              <div><dt className="caption-5 text-muted">Current stage</dt><dd className="body-5 mt-1">{data.deployment?.status || data.status.replaceAll('_', ' ')}</dd></div>
+              <div><dt className="caption-5 text-muted">Current stage</dt><dd className="body-5 mt-1">{statusLabel(data.deployment?.status || data.status)}</dd></div>
               <div><dt className="caption-5 text-muted">Documents</dt><dd className="body-5 mt-1">{documentSummary.complete} completed · {documentSummary.outstanding} outstanding</dd></div>
               <div><dt className="caption-5 text-muted">Interview</dt><dd className="body-5 mt-1">{nextInterview ? `Next: ${nextInterview.roundType} · ${dateTime(nextInterview.scheduledAt)}` : latestCompletedInterview ? `Last result: ${latestCompletedInterview.result || 'Completed'}` : 'No interview scheduled'}</dd></div>
-              <div><dt className="caption-5 text-muted">Deployment</dt><dd className="body-5 mt-1">{data.deployment?.status || 'Not started'}</dd></div>
+              <div><dt className="caption-5 text-muted">Travel</dt><dd className="body-5 mt-1">{data.deployment?.status || 'Not started'}</dd></div>
             </dl>
             <Link className="body-6 mt-4 inline-flex text-primary underline-offset-2 hover:underline" to={`/applications/${id}/stats`}>Open application workspace</Link>
           </section>
@@ -769,7 +803,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
             <p className="body-5 mt-3">{data.selectedJobPosting?.jobTitle?.name || 'Job not selected'}</p>
             {data.selectedJobPosting?.demand?.link && <p className="caption-5 mt-1 text-muted">{data.selectedJobPosting.demand.link.company?.name} · {data.selectedJobPosting.demand.link.agency?.name}</p>}
             <dl className="mt-3 grid gap-3 sm:grid-cols-2">
-              <div><dt className="caption-5 text-muted">Base job price</dt><dd className="title-3 mt-1"><Money amount={data.agreedBaseAmount} currency={data.currency} /></dd></div>
+              <div><dt className="caption-5 text-muted">Base job price</dt><dd className="title-3 mt-1">{data.selectedJobPosting?.jobTitle?.name && data.agreedBaseAmount != null ? <>{data.selectedJobPosting.jobTitle.name} · <Money amount={data.agreedBaseAmount} currency={data.currency} /></> : "-"}</dd></div>
               <div><dt className="caption-5 text-muted">Total payable</dt><dd className="title-3 mt-1"><Money amount={summary?.totalPayable ?? data.agreedTotalSnapshot} currency={data.currency} /></dd></div>
             </dl>
             {(data.priceComponents ?? []).length > 0 && (
@@ -832,7 +866,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                   <h2 className="text-base font-semibold text-fg">Applicant</h2>
                   <div className="mt-4 grid gap-4 sm:grid-cols-3">
                     <div><p className="text-xs text-muted">Name</p><Link to={`/candidates/${data.candidateId}`} className="mt-1 inline-block text-sm font-semibold text-primary hover:underline">{candidateName(data.candidate)}</Link></div>
-                    <div><p className="text-xs text-muted">Applicant code</p><p className="mt-1 text-sm font-medium text-fg">{data.candidate?.candidateCode || `#${data.candidateId}`}</p></div>
+                    <div><p className="text-xs text-muted">Applicant code</p><p className="mt-1 text-sm font-medium text-fg">{data.candidate?.candidateCode || '-'}</p></div>
                     <div><p className="text-xs text-muted">Applied on</p><p className="mt-1 text-sm font-medium text-fg">{dateTime(data.appliedAt)}</p></div>
                     <div><p className="text-xs text-muted">Source</p><p className="mt-1 text-sm font-medium text-fg">{data.sourceType === 'REFERRED' ? `Referred by ${referralPartner?.name || '—'}` : 'Direct'}</p></div>
                     <div><p className="text-xs text-muted">Passport</p><p className="mt-1 text-sm font-medium text-fg">{data.usedPassport ? `Expires ${dateOnly(data.usedPassport.expiryDate)}` : 'No passport selected'}</p></div>
@@ -866,7 +900,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                     <div className="divide-y divide-line border-t border-line px-5">
                       {preferences.slice().sort((a, b) => a.preferenceOrder - b.preferenceOrder).map((item: any) => (
                         <div key={item.jobPostingId} className="flex flex-wrap items-center gap-3 py-3">
-                          <span className="shrink-0 text-xs font-medium text-muted">Preference {item.preferenceOrder}</span>
+                          <span className="shrink-0 text-xs font-medium text-muted">Job choice {item.preferenceOrder}</span>
                           <div className="min-w-0 flex-1">
                             <p className="text-sm font-medium text-fg">{item.jobPosting?.jobTitle?.name || 'Job posting'}</p>
                             <p className="mt-1 text-xs text-muted">{item.jobPosting?.demand?.link?.company?.name || '—'} · {item.jobPosting?.demand?.link?.agency?.name || '—'}</p>
@@ -902,7 +936,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                           {doc.storedFileId && <DocumentThumbnail fileId={doc.storedFileId} mimeType={doc.storedFile?.mimeType} title={doc.documentType} onClick={() => setPreviewDocument(doc)} />}
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="text-sm font-semibold text-fg">{doc.documentType}</h3>
+                              <h3 className="text-sm font-semibold text-fg">{doc.documentType}</h3>{doc.expiryDate && <span className="rounded-md bg-surface px-2">{validityLabel(doc.expiryDate)}</span>}
                               {doc.isCurrent && <span className="rounded-full bg-soft-matcha px-2 py-0.5 text-xs font-medium text-primary">Current</span>}
                               {expired ? <StatusBadge value="EXPIRED" /> : <StatusBadge value={doc.verificationStatus} />}
                             </div>
@@ -961,7 +995,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                 <section className="border-t border-line pt-5">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h2 className="text-base font-semibold text-fg">Deployment</h2>
+                      <h2 className="text-base font-semibold text-fg">Travel</h2>
                       <p className="mt-1 text-sm text-muted">Track the applicant's journey from Nepal to joining the company.</p>
                     </div>
                     <div className="flex items-center gap-3">
@@ -991,7 +1025,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
 
                   {data.deployment?.notes && (
                     <details className="mt-3 rounded-lg border border-line bg-surface">
-                      <summary className="list-none cursor-pointer px-4 py-3 text-sm font-medium text-fg [&::-webkit-details-marker]:hidden">Deployment notes</summary>
+                      <summary className="list-none cursor-pointer px-4 py-3 text-sm font-medium text-fg [&::-webkit-details-marker]:hidden">Travel notes</summary>
                       <p className="whitespace-pre-wrap border-t border-line px-4 py-3 text-sm text-muted">{data.deployment.notes}</p>
                     </details>
                   )}
@@ -1018,7 +1052,8 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                 </section>
 
                 <div className="flex flex-wrap gap-2">
-                  {!data.paymentPlan && <Button size="sm" onClick={() => void createPaymentPlan()}>Create payment plan</Button>}
+                  {!data.selectedJobPostingId && <p>This application has no price yet. <Button onClick={()=>preferences.length ? setPostingOpen(true) : setTab("recruitment")}>Choose the final job first</Button></p>}
+                {!data.paymentPlan && data.selectedJobPostingId && <Button size="sm" onClick={() => void createPaymentPlan()}>Create payment plan</Button>}
                   <Button size="sm" variant="secondary" onClick={() => setPaymentOpen(true)}>Record payment</Button>
                   <Button size="sm" variant="secondary" onClick={() => setChargeOpen(true)}>Add charge</Button>
                 </div>
@@ -1038,7 +1073,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                           </tr>
                         ))}
                       </DataTable>
-                    ) : <EmptyState title="No installments yet." hint="Create a payment plan to generate installments." />}
+                    ) : <EmptyState title="No payment parts yet." hint="Create a payment plan to generate payment parts." />}
                   </div>
                 </details>
 
@@ -1092,7 +1127,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                   <>
                     <details className="rounded-xl border border-line bg-surface">
                       <summary className="list-none cursor-pointer px-4 py-4 text-sm font-semibold text-fg [&::-webkit-details-marker]:hidden">
-                        Settlement and refunds{data.settlement?.status ? ` · ${data.settlement.status.replaceAll('_', ' ')}` : ''}
+                        Settlement and refunds{data.settlement?.status ? ` · ${statusLabel(data.settlement.status)}` : ''}
                       </summary>
                       <div className="space-y-4 border-t border-line p-4">
                         {data.settlement ? (
@@ -1134,29 +1169,29 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                             )}
                             <div className="flex flex-wrap gap-2">
                               {data.settlement.status === 'DRAFT' && <Button size="sm" variant="secondary" onClick={() => setSettlementOpen(true)}>Edit draft</Button>}
-                              {data.settlement.status === 'DRAFT' && <Button size="sm" onClick={() => void approveSettlement(data.settlement.id)}>Approve settlement</Button>}
+                              {data.settlement.status === 'DRAFT' && <Button size="sm" onClick={() => void approveSettlement(data.settlement.id)}>Approve refund calculation</Button>}
                               {data.settlement.status === 'APPROVED' && <Button size="sm" onClick={() => setRefundOpen(true)}>Record refund</Button>}
                             </div>
                           </>
                         ) : (
                           <div>
-                            <EmptyState title="No settlement recorded." hint="Prepare a settlement after receipts are reviewed." />
-                            <div className="mt-3"><Button size="sm" onClick={() => setSettlementOpen(true)}>Prepare settlement</Button></div>
+                            <EmptyState title="No refund calculation recorded." hint="Prepare a refund calculation after receipts are reviewed." />
+                            <div className="mt-3"><Button size="sm" onClick={() => setSettlementOpen(true)}>Prepare refund calculation</Button></div>
                           </div>
                         )}
                       </div>
                     </details>
 
                     <details className="rounded-xl border border-line bg-surface">
-                      <summary className="list-none cursor-pointer px-4 py-4 text-sm font-semibold text-fg [&::-webkit-details-marker]:hidden">Referral commission</summary>
+                      <summary className="list-none cursor-pointer px-4 py-4 text-sm font-semibold text-fg [&::-webkit-details-marker]:hidden">Referral agent payment</summary>
                       <div className="space-y-4 border-t border-line p-4">
                         {data.commission ? (
                           <>
                             <div className="flex flex-wrap items-center justify-between gap-3">
-                              <div><p className="text-xs text-muted">Agreed commission</p><p className="mt-1 text-lg font-semibold text-fg"><Money amount={data.commission.agreedAmount} currency={data.commission.currency} /></p></div>
+                              <div><p className="text-xs text-muted">Agreed agent payment</p><p className="mt-1 text-lg font-semibold text-fg"><Money amount={data.commission.agreedAmount} currency={data.commission.currency} /></p></div>
                               <StatusBadge value={data.commission.status} />
                             </div>
-                            <Button size="sm" onClick={() => setCommissionPaymentOpen(true)}>Record commission payment</Button>
+                            <Button size="sm" onClick={() => setCommissionPaymentOpen(true)}>Record agent payment payment</Button>
                             {(data.commission.payments ?? []).length > 0 && (
                               <DataTable headers={['Paid', 'Amount', 'Method', 'Reference']}>
                                 {data.commission.payments.map((payment: any) => (
@@ -1172,8 +1207,8 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                           </>
                         ) : (
                           <div>
-                            <EmptyState title="No commission recorded." hint="Referral commissions are visible to CEO users only." />
-                            {data.referralPartnerId && <div className="mt-3"><Button size="sm" onClick={() => setCommissionOpen(true)}>Set commission</Button></div>}
+                            <EmptyState title="No agent payment recorded." hint="Referral agent payments are visible to CEO users only." />
+                            {data.referralPartnerId && <div className="mt-3"><Button size="sm" onClick={() => setCommissionOpen(true)}>Set agent payment</Button></div>}
                           </div>
                         )}
                       </div>
@@ -1196,12 +1231,12 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
           method: 'PATCH',
           reason: true,
           fields: [
-            { name: 'status', label: 'Status', type: 'select', required: true, options: APPLICATION_STATUSES.map((value) => ({ value, label: value })) },
+            { name: 'status', label: 'Status', type: 'select', required: true, options: APPLICATION_STATUSES.filter(value => isCeo || !value.startsWith('CLOSED_')).map(value => ({ value, label: statusLabel(value) })) },
             { name: 'holdReason', label: 'Hold reason' },
-            { name: 'closedAt', label: 'Closed at', help: 'ISO date or date and time, when closing.' },
+            ...(isCeo ? [{ name: 'unpaidApproval', label: 'Why close with unpaid parts? (Completed only)' }, { name: 'noRefundReason', label: 'Why is no refund due? (Not successful only)' }] : []),
           ],
         }}
-        initial={{ status: data.status, holdReason: data.holdReason, closedAt: data.closedAt ? dateTime(data.closedAt) : '' }}
+        initial={{ status: data.status, holdReason: data.holdReason }}
         onClose={() => setStatusOpen(false)}
         onSaved={reload}
       />
@@ -1209,23 +1244,24 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
       <ApiFormDialog
         open={postingOpen}
         form={{
-          title: 'Select posting',
+          title: 'Select job',
           path: `/intake/applications/${id}/select-posting`,
-          fields: [{ name: 'jobPostingId', label: 'Preferred posting', type: 'select', required: true, options: preferences.map((item: any) => ({ value: String(item.jobPostingId), label: item.jobPosting?.jobTitle?.name || `Posting #${item.jobPostingId}` })) }],
+          fields: [{ name: 'jobPostingId', label: 'Preferred job', type: 'select', required: true, options: preferences.map((item: any) => ({ value: String(item.jobPostingId), label: item.jobPosting?.jobTitle?.name || '-' })) }],
         }}
         onClose={() => setPostingOpen(false)}
         onSaved={reload}
       />
 
+      {passportOpen && <ApplicationPassportDialog applicationId={id} candidateId={data.candidateId} selectedId={data.usedPassportId} onClose={() => setPassportOpen(false)} onSaved={() => { setPassportOpen(false); reload(); }} />}
       {documentOpen && <DocumentUploadDialog applicationId={id} onClose={() => setDocumentOpen(false)} onSaved={() => { setDocumentOpen(false); reload(); }} />}
 
       <ApiFormDialog
         open={candidateDocumentOpen}
         form={{
-          title: 'Link candidate document',
+          title: 'Link applicant document',
           path: `/intake/applications/${id}/candidate-documents`,
           fields: [
-            { name: 'candidateDocumentId', label: 'Candidate document', type: 'select', required: true, optionsResource: { resource: 'candidate-documents', label: (row: any) => `${row.documentType} · version ${row.versionNumber}`, params: { candidateId: data.candidateId } } },
+            { name: 'candidateDocumentId', label: 'Applicant document', type: 'select', required: true, optionsResource: { resource: 'candidate-documents', label: (row: any) => `${row.documentType} · version ${row.versionNumber}`, params: { candidateId: data.candidateId } } },
             { name: 'purpose', label: 'Purpose' },
           ],
         }}
@@ -1239,9 +1275,9 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
           title: 'Schedule interview',
           path: `/intake/applications/${id}/interviews`,
           fields: [
-            { name: 'jobPostingId', label: 'Posting', type: 'select', required: true, options: preferences.map((item: any) => ({ value: String(item.jobPostingId), label: item.jobPosting?.jobTitle?.name || `Posting #${item.jobPostingId}` })) },
+            { name: 'jobPostingId', label: 'Job', type: 'select', required: true, options: preferences.map((item: any) => ({ value: String(item.jobPostingId), label: item.jobPosting?.jobTitle?.name || '-' })) },
             { name: 'roundType', label: 'Round', required: true },
-            { name: 'scheduledAt', label: 'Scheduled at', required: true, placeholder: '2026-12-01T10:00:00Z' },
+            { name: 'scheduledAt', label: 'Scheduled at', required: true, type: 'datetime' },
             { name: 'result', label: 'Result' },
             { name: 'notes', label: 'Notes', type: 'textarea' },
           ],
@@ -1290,12 +1326,12 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
               title: 'Record refund',
               path: '/finance/refund-payments',
               fields: [
-                { name: 'settlementId', label: 'Settlement', type: 'hidden' },
+                { name: 'settlementId', label: 'Refund calculation', type: 'hidden' },
                 { name: 'amountRefunded', label: 'Amount', type: 'number', required: true },
                 { name: 'currency', label: 'Currency', required: true },
                 { name: 'paymentMethod', label: 'Payment method' },
                 { name: 'transactionReference', label: 'Transaction reference' },
-                { name: 'refundedAt', label: 'Refunded at', placeholder: '2026-12-01T10:00:00Z' },
+                { name: 'refundedAt', label: 'Refunded at', type: 'datetime' },
               ],
             }}
             initial={{ settlementId: data.settlement?.id, currency: data.settlement?.currency }}
@@ -1305,7 +1341,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
           <ApiFormDialog
             open={commissionOpen}
             form={{
-              title: 'Set commission',
+              title: 'Set agent payment',
               path: '/finance/commissions',
               fields: [
                 { name: 'applicationId', label: 'Application', type: 'hidden' },
@@ -1322,14 +1358,14 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
           <ApiFormDialog
             open={commissionPaymentOpen}
             form={{
-              title: 'Record commission payment',
+              title: 'Record agent payment payment',
               path: `/finance/commissions/${data.commission?.id}/payments`,
               fields: [
                 { name: 'amountPaid', label: 'Amount', type: 'number', required: true },
                 { name: 'currency', label: 'Currency', required: true },
                 { name: 'paymentMethod', label: 'Payment method' },
                 { name: 'transactionReference', label: 'Transaction reference' },
-                { name: 'paidAt', label: 'Paid at', placeholder: '2026-12-01T10:00:00Z' },
+                { name: 'paidAt', label: 'Paid at', type: 'datetime' },
               ],
             }}
             initial={{ currency: data.commission?.currency }}
@@ -1354,7 +1390,7 @@ function InterviewUpdateDialog({ interview, onSaved }: { interview: any; onSaved
           path: `/intake/interviews/${interview.id}`,
           method: 'PATCH',
           fields: [
-            { name: 'completedAt', label: 'Completed at', placeholder: '2026-12-01T10:00:00Z' },
+            { name: 'completedAt', label: 'Completed at', type: 'datetime' },
             { name: 'result', label: 'Result' },
             { name: 'notes', label: 'Notes', type: 'textarea' },
           ],
@@ -1394,8 +1430,60 @@ function InstallmentTriggerDialog({ installment, onSaved }: { installment: any; 
   );
 }
 
+function ApplicationPassportDialog({ applicationId, candidateId, selectedId, onClose, onSaved }: {
+  applicationId: string;
+  candidateId: number;
+  selectedId: number | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const passports = useApiData<{ id: number; issueDate: string; expiryDate: string; status: string; isCurrent: boolean }[]>(
+    '/intake/candidates/' + candidateId + '/passports',
+  );
+  const [selected, setSelected] = useState(selectedId ? String(selectedId) : '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api('/intake/applications/' + applicationId + '/passport', { method: 'PATCH', body: { passportId: Number(selected) } });
+      onSaved();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Dialog title="Choose a passport" onClose={() => { if (!busy) onClose(); }}>
+    {passports.loading ? <SkeletonRows rows={2} /> : passports.error ? (
+      <ErrorState message="Could not load passports. Try again." retry={passports.reload} />
+    ) : !passports.data?.length ? (
+      <p className="mt-4">No passports are on file. <Link className="underline" to={'/candidates/' + candidateId + '?tab=passports'}>Add a passport</Link></p>
+    ) : (
+      <form onSubmit={save} className="mt-4 space-y-3">
+        <label className="block">Passport
+          <select className={controlClass} required value={selected} disabled={busy} onChange={event => setSelected(event.target.value)}>
+            <option value="">Choose a passport</option>
+            {passports.data.map(passport => <option key={passport.id} value={passport.id}>
+              {passport.isCurrent ? 'Current. ' : ''}Issued {dateOnly(passport.issueDate)}. Ends {dateOnly(passport.expiryDate)}. {statusLabel(passport.status)}
+            </option>)}
+          </select>
+        </label>
+        {error && <p role="alert" className="text-danger">{error}</p>}
+        <Button type="submit" disabled={busy || !selected}>Save passport</Button>
+      </form>
+    )}
+  </Dialog>;
+}
+
 function DocumentUploadDialog({ applicationId, onClose, onSaved }: { applicationId: string; onClose: () => void; onSaved: () => void }): JSX.Element {
   const [documentType, setDocumentType] = useState('');
+  const [otherType,setOtherType] = useState('');
+  const dated = ['Passport','Police report','Medical report','Visa','Work permit'].includes(documentType);
   const [documentNumber, setDocumentNumber] = useState('');
   const [issueDate, setIssueDate] = useState('');
   const [expiryDate, setExpiryDate] = useState('');
@@ -1418,10 +1506,10 @@ function DocumentUploadDialog({ applicationId, onClose, onSaved }: { application
         method: 'POST',
         body: {
           storedFileId: uploaded.id,
-          documentType: documentType.trim(),
+          documentType: documentType === "Other" ? otherType.trim() : documentType,
           documentNumber: documentNumber.trim() || undefined,
-          issueDate: issueDate || undefined,
-          expiryDate: expiryDate || undefined,
+          issueDate: dated && issueDate || undefined,
+          expiryDate: dated && expiryDate || undefined,
           verificationStatus,
         },
       });
@@ -1436,11 +1524,12 @@ function DocumentUploadDialog({ applicationId, onClose, onSaved }: { application
   return (
     <Dialog title="Upload document" onClose={onClose}>
       <form onSubmit={(e) => void submit(e)} className="mt-4 grid gap-4 sm:grid-cols-2">
-        <label className="title-4 flex flex-col gap-1">Document type<input required value={documentType} onChange={(e) => setDocumentType(e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Document type<select required value={documentType} onChange={e=>setDocumentType(e.target.value)} className={controlClass}><option value="">Choose a type</option>{["Passport","Police report","Medical report","Photo","Education certificate","Experience letter","Employment contract","Visa","Work permit","Other"].map(t=><option key={t}>{t}</option>)}</select></label>
+        {documentType==="Other" && <label>Document name<input required value={otherType} onChange={e=>setOtherType(e.target.value)} className={controlClass}/></label>}
         <label className="title-4 flex flex-col gap-1">Document number<input value={documentNumber} onChange={(e) => setDocumentNumber(e.target.value)} className={controlClass} /></label>
-        <label className="title-4 flex flex-col gap-1">Issue date<input type="date" value={issueDate} onChange={(e) => setIssueDate(e.target.value)} className={controlClass} /></label>
-        <label className="title-4 flex flex-col gap-1">Expiry date<input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className={controlClass} /></label>
-        <label className="title-4 flex flex-col gap-1">Verification<select value={verificationStatus} onChange={(e) => setVerificationStatus(e.target.value)} className={controlClass}>{VERIFICATION_STATUSES.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+        {dated && <><label className="title-4 flex flex-col gap-1">Issue date<input type="date" value={issueDate} onChange={(e) => setIssueDate(e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Expiry date<input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className={controlClass} /></label></>}
+        <label className="title-4 flex flex-col gap-1">Verification<select value={verificationStatus} onChange={(e) => setVerificationStatus(e.target.value)} className={controlClass}>{VERIFICATION_STATUSES.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}</select></label>
         <label className="title-4 flex flex-col gap-1 sm:col-span-2">File<input required type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className={controlClass} /></label>
         {error && <p role="alert" className="body-6 text-danger sm:col-span-2">{error}</p>}
         <div className="flex justify-end gap-2 sm:col-span-2">
@@ -1455,12 +1544,12 @@ function DocumentUploadDialog({ applicationId, onClose, onSaved }: { application
 function DeploymentDialog({ applicationId, deployment, onClose, onSaved }: { applicationId: string; deployment: any; onClose: () => void; onSaved: () => void }): JSX.Element {
   const [form, setForm] = useState({
     status: deployment?.status || 'PENDING',
-    sentToCompanyAt: deployment?.sentToCompanyAt ? dateTime(deployment.sentToCompanyAt) : '',
+    sentToCompanyAt: deployment?.sentToCompanyAt ?? '',
     sentTo: deployment?.sentTo || '',
-    departedNepalAt: deployment?.departedNepalAt ? dateTime(deployment.departedNepalAt) : '',
+    departedNepalAt: deployment?.departedNepalAt ?? '',
     flightReference: deployment?.flightReference || '',
-    arrivedAt: deployment?.arrivedAt ? dateTime(deployment.arrivedAt) : '',
-    joinedCompanyAt: deployment?.joinedCompanyAt ? dateTime(deployment.joinedCompanyAt) : '',
+    arrivedAt: deployment?.arrivedAt ?? '',
+    joinedCompanyAt: deployment?.joinedCompanyAt ?? '',
     notes: deployment?.notes || '',
   });
   const [busy, setBusy] = useState(false);
@@ -1491,15 +1580,15 @@ function DeploymentDialog({ applicationId, deployment, onClose, onSaved }: { app
   }
 
   return (
-    <Dialog title="Update deployment" onClose={onClose}>
+    <Dialog title="Update travel" onClose={onClose}>
       <form onSubmit={(e) => void submit(e)} className="mt-4 grid gap-4 sm:grid-cols-2">
         <label className="title-4 flex flex-col gap-1">Status<input required value={form.status} onChange={(e) => set('status', e.target.value)} className={controlClass} /></label>
-        <label className="title-4 flex flex-col gap-1">Sent to company<input value={form.sentToCompanyAt} placeholder="2026-12-01T10:00:00Z" onChange={(e) => set('sentToCompanyAt', e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Sent to company<NepalDateTime value={form.sentToCompanyAt} onChange={value => set('sentToCompanyAt', value)} /></label>
         <label className="title-4 flex flex-col gap-1">Sent to<input value={form.sentTo} onChange={(e) => set('sentTo', e.target.value)} className={controlClass} /></label>
-        <label className="title-4 flex flex-col gap-1">Departed Nepal<input value={form.departedNepalAt} placeholder="2026-12-01T10:00:00Z" onChange={(e) => set('departedNepalAt', e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Departed Nepal<NepalDateTime value={form.departedNepalAt} onChange={value => set('departedNepalAt', value)} /></label>
         <label className="title-4 flex flex-col gap-1">Flight reference<input value={form.flightReference} onChange={(e) => set('flightReference', e.target.value)} className={controlClass} /></label>
-        <label className="title-4 flex flex-col gap-1">Arrived<input value={form.arrivedAt} placeholder="2026-12-01T10:00:00Z" onChange={(e) => set('arrivedAt', e.target.value)} className={controlClass} /></label>
-        <label className="title-4 flex flex-col gap-1">Joined company<input value={form.joinedCompanyAt} placeholder="2026-12-01T10:00:00Z" onChange={(e) => set('joinedCompanyAt', e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Arrived<NepalDateTime value={form.arrivedAt} onChange={value => set('arrivedAt', value)} /></label>
+        <label className="title-4 flex flex-col gap-1">Joined company<NepalDateTime value={form.joinedCompanyAt} onChange={value => set('joinedCompanyAt', value)} /></label>
         <label className="title-4 flex flex-col gap-1">Notes<textarea rows={3} value={form.notes} onChange={(e) => set('notes', e.target.value)} className={controlClass} /></label>
         {error && <p role="alert" className="body-6 text-danger sm:col-span-2">{error}</p>}
         <div className="flex justify-end gap-2 sm:col-span-2">
@@ -1524,7 +1613,11 @@ function PaymentDialog({ applicationId, currency, installments, charges, onClose
   const [allocations, setAllocations] = useState<Allocation[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const allocated = allocations.reduce((total, item) => total + item.amount, 0);
+  const openParts=installments.filter((item: any) => centsOf(item.amountDue) - (item.allocations ?? []).reduce((n: number, allocation: any) => n + centsOf(allocation.amount), 0) > 0);
+  const openCharges=charges.filter((item: any) => ['APPROVED', 'PAID'].includes(item.status) && centsOf(item.amount) - (item.allocations ?? []).reduce((n: number, allocation: any) => n + centsOf(allocation.amount), 0) > 0);
+  const single=openParts.length+openCharges.length===1;
+  const split=single ? [{label:"",installmentId:openParts[0]?.id,additionalChargeId:openCharges[0]?.id,amount:Number(amount)}] : allocations;
+  const allocated = split.reduce((total, item) => total + item.amount, 0);
 
   function addAllocation() {
     if (!target || !allocationAmount || Number(allocationAmount) <= 0) return;
@@ -1545,8 +1638,8 @@ function PaymentDialog({ applicationId, currency, installments, charges, onClose
       setError('Enter an amount greater than zero.');
       return;
     }
-    if (!allocations.length || Math.abs(allocated - value) > 0.001) {
-      setError('Allocations must add up to the amount received.');
+    if (!split.length || Math.abs(allocated - value) > 0.001) {
+      setError('The parts do not match the payment. Check each amount.');
       return;
     }
     setBusy(true);
@@ -1563,7 +1656,7 @@ function PaymentDialog({ applicationId, currency, installments, charges, onClose
           transactionReference: reference || undefined,
           receivedAt: receivedAt || undefined,
           receiptFileId: uploaded?.id ?? null,
-          allocations: allocations.map((item) => ({ installmentId: item.installmentId, additionalChargeId: item.additionalChargeId, amount: item.amount })),
+          allocations: split.map((item) => ({ installmentId: item.installmentId, additionalChargeId: item.additionalChargeId, amount: item.amount })),
         },
       });
       onSaved();
@@ -1582,13 +1675,13 @@ function PaymentDialog({ applicationId, currency, installments, charges, onClose
           <label className="title-4 flex flex-col gap-1">Currency<input required value={currency} readOnly className={controlClass} /></label>
           <label className="title-4 flex flex-col gap-1">Payment method<input value={method} onChange={(e) => setMethod(e.target.value)} className={controlClass} /></label>
           <label className="title-4 flex flex-col gap-1">Transaction reference<input value={reference} onChange={(e) => setReference(e.target.value)} className={controlClass} /></label>
-          <label className="title-4 flex flex-col gap-1">Received at<input value={receivedAt} placeholder="2026-12-01T10:00:00Z" onChange={(e) => setReceivedAt(e.target.value)} className={controlClass} /></label>
+          <label className="title-4 flex flex-col gap-1">Received at<NepalDateTime value={receivedAt} onChange={setReceivedAt} /></label>
           <label className="title-4 flex flex-col gap-1">Receipt file<input type="file" onChange={(e) => setReceipt(e.target.files?.[0] ?? null)} className={controlClass} /></label>
         </div>
-        <div className="rounded-xl border border-line p-3">
-          <p className="title-4">Allocations</p>
+        {!single && <div className="rounded-xl border border-line p-3">
+          <p className="title-4">Split this payment</p>
           <div className="mt-3 flex flex-wrap items-end gap-2">
-            <label className="body-6 flex min-w-48 flex-1 flex-col gap-1">Target<select value={target} onChange={(e) => setTarget(e.target.value)} className={controlClass}><option value="">Select…</option>{installments.filter((item: any) => centsOf(item.amountDue) - (item.allocations ?? []).reduce((n: number, allocation: any) => n + centsOf(allocation.amount), 0) > 0).map((item: any) => <option key={`i-${item.id}`} value={`i:${item.id}`}>Installment · {item.milestoneNameSnapshot}</option>)}{charges.filter((item: any) => ['APPROVED', 'PAID'].includes(item.status) && centsOf(item.amount) - (item.allocations ?? []).reduce((n: number, allocation: any) => n + centsOf(allocation.amount), 0) > 0).map((item: any) => <option key={`c-${item.id}`} value={`c:${item.id}`}>Charge · {item.description}</option>)}</select></label>
+            <label className="body-6 flex min-w-48 flex-1 flex-col gap-1">Target<select value={target} onChange={(e) => setTarget(e.target.value)} className={controlClass}><option value="">Select…</option>{openParts.map((item: any) => <option key={`i-${item.id}`} value={`i:${item.id}`}>Payment part · {item.milestoneNameSnapshot}</option>)}{openCharges.map((item: any) => <option key={`c-${item.id}`} value={`c:${item.id}`}>Charge · {item.description}</option>)}</select></label>
             <label className="body-6 w-32 flex flex-col gap-1">Amount<input type="number" min="0.01" step="0.01" value={allocationAmount} onChange={(e) => setAllocationAmount(e.target.value)} className={controlClass} /></label>
             <Button type="button" variant="secondary" onClick={addAllocation}>Add</Button>
           </div>
@@ -1603,7 +1696,7 @@ function PaymentDialog({ applicationId, currency, installments, charges, onClose
             </div>
           )}
           <p className="caption-5 mt-2 text-muted">Allocated <Money amount={allocated} currency={currency} /> of <Money amount={amount || 0} currency={currency} /></p>
-        </div>
+        </div>}
         {error && <p role="alert" className="body-6 text-danger">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
@@ -1648,7 +1741,7 @@ function SettlementDraftDialog({ applicationId, currency, received, settlement, 
 
 export function FinancePage(): JSX.Element {
   const { can, isCeo } = useAuth();
-  const [tab, setTab] = useState('plans');
+  const [tab, setTab] = useState('payments');
   const overviewPath = isCeo ? '/finance/overview' : '';
   const { data: overview, loading: overviewLoading, error: overviewError, reload: reloadOverview } = useApiData<any>(overviewPath);
 
@@ -1658,20 +1751,23 @@ export function FinancePage(): JSX.Element {
     { key: 'plans', label: 'Payment plans' },
     { key: 'stages', label: 'Plan stages' },
     { key: 'application-plans', label: 'Application plans' },
-    { key: 'installments', label: 'Installments' },
+    { key: 'installments', label: 'Payment parts' },
     { key: 'payments', label: 'Payments' },
     { key: 'charges', label: 'Additional charges' },
     { key: 'expense-categories', label: 'Expense categories' },
-    ...(isCeo ? [{ key: 'company-expenses', label: 'Company expenses' }, { key: 'settlements', label: 'Settlements' }, { key: 'refunds', label: 'Refunds' }, { key: 'commissions', label: 'Commissions' }, { key: 'overview', label: 'Overview' }] : []),
+    ...(isCeo ? [{ key: 'company-expenses', label: 'Company expenses' }, { key: 'settlements', label: 'Refund calculations' }, { key: 'refunds', label: 'Refunds' }, { key: 'commissions', label: 'Agent payments' }, { key: 'overview', label: 'Overview' }] : []),
   ];
+  const groups = [{key:'payments',label:'Money received',items:['payments','application-plans','installments','charges']},{key:isCeo?'company-expenses':'expense-categories',label:'Company costs',items:['company-expenses','expense-categories','overview']},...(isCeo?[{key:'refunds',label:'Refunds',items:['refunds','settlements']},{key:'commissions',label:'Agent payments',items:['commissions']},{key:'plans',label:'Settings',items:['plans','stages']}]:[])];
+  const group=groups.find(g=>g.items.includes(tab)) || groups[0];
   const active = tabs.find((item) => item.key === tab) ?? tabs[0];
 
   const overviewCurrencies = Array.from(new Set(['received', 'expenses', 'commissions', 'refunds'].flatMap((key) => Object.keys((overview as any)?.[key] ?? {})))).sort();
 
   return (
     <div>
-      <PageHeader title="Finance" hint="Payment plans, receipts, charges and, for CEO users, company costs and settlements." />
-      <Tabs tabs={tabs} value={active.key} onChange={setTab} />
+      <PageHeader title="Finance" hint="Payment plans, receipts, charges and, for CEO users, company costs and refund calculations." />
+      <Tabs tabs={groups} value={group.key} onChange={setTab} />
+      {group.items.length>1 && <label>Show <select value={active.key} onChange={e=>setTab(e.target.value)}>{tabs.filter(t=>group.items.includes(t.key)).map(t=><option key={t.key} value={t.key}>{t.label}</option>)}</select></label>}
       <TabPanel label={active.label}>
         {active.key === 'plans' && (
           <ListPage<any>
@@ -1696,7 +1792,7 @@ export function FinancePage(): JSX.Element {
                     { name: 'currency', label: 'Currency', required: true },
                     { name: 'minTotalAmount', label: 'Minimum total', type: 'number' },
                     { name: 'maxTotalAmount', label: 'Maximum total', type: 'number' },
-                    { name: 'status', label: 'Status', type: 'select', options: [{ value: 'DRAFT', label: 'DRAFT' }, { value: 'ACTIVE', label: 'ACTIVE' }] },
+                    { name: 'status', label: 'Status', type: 'select', options: [{ value: 'DRAFT', label: 'DRAFT' }, { value: 'ACTIVE', label: statusLabel('ACTIVE') }] },
                   ],
                 },
               },
@@ -1712,7 +1808,7 @@ export function FinancePage(): JSX.Element {
               resource: 'payment-plan-stages',
               embedded: true,
               columns: [
-                { header: 'Template', cell: (row: any) => `#${row.paymentPlanTemplateId}` },
+                { header: 'Template', cell: (row: any) => row.template?.name || '-' },
                 { header: 'Sequence', cell: (row: any) => row.sequenceNumber },
                 { header: 'Milestone', cell: (row: any) => row.milestoneName },
                 { header: 'Trigger', cell: (row: any) => row.triggerEvent || '—' },
@@ -1743,8 +1839,8 @@ export function FinancePage(): JSX.Element {
               resource: 'application-payment-plans',
               embedded: true,
               columns: [
-                { header: 'Application', cell: (row: any) => `${row.application?.applicationCode || `#${row.applicationId}`} · ${candidateName(row.application?.candidate)}` },
-                { header: 'Template', cell: (row: any) => `#${row.paymentPlanTemplateId}` },
+                { header: 'Application', cell: (row: any) => applicationLabel(row.application) },
+                { header: 'Template', cell: (row: any) => row.template?.name || '-' },
                 { header: 'Agreed', cell: (row: any) => <Money amount={row.agreedAmountSnapshot} currency={row.currency} /> },
                 { header: 'Created', cell: (row: any) => dateTime(row.createdAt) },
               ],
@@ -1756,19 +1852,19 @@ export function FinancePage(): JSX.Element {
         {active.key === 'installments' && (
           <ListPage<any>
             cfg={{
-              title: 'Installments',
+              title: 'Payment parts',
               resource: 'installments',
               embedded: true,
               columns: [
-                { header: 'Plan', cell: (row: any) => `#${row.applicationPaymentPlanId}` },
+                { header: 'Plan', cell: (row: any) => applicationLabel(row.paymentPlan?.application) },
                 { header: 'Seq', cell: (row: any) => row.sequenceNumber },
                 { header: 'Milestone', cell: (row: any) => row.milestoneNameSnapshot },
                 { header: 'Trigger', cell: (row: any) => row.triggerEventSnapshot || '—' },
                 { header: 'Amount', cell: (row: any) => <Money amount={row.amountDue} currency={row.currency ?? 'NPR'} /> },
                 { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
               ],
-              rowActions: [{ label: 'Trigger', kind: 'post', path: (row: any) => `/finance/installments/${row.id}/trigger`, when: (row: any) => !row.triggeredAt, form: (row: any) => ({ title: `Trigger · ${row.milestoneNameSnapshot}`, path: `/finance/installments/${row.id}/trigger`, fields: [{ name: 'dueDate', label: 'Due date', type: 'date' }, { name: 'note', label: 'Note' }] }) }],
-              empty: { title: 'No installments yet.' },
+              rowActions: [{ label: 'Trigger', kind: 'post', path: (row: any) => `/finance/payment parts/${row.id}/trigger`, when: (row: any) => !row.triggeredAt, form: (row: any) => ({ title: `Trigger · ${row.milestoneNameSnapshot}`, path: `/finance/installments/${row.id}/trigger`, fields: [{ name: 'dueDate', label: 'Due date', type: 'date' }, { name: 'note', label: 'Note' }] }) }],
+              empty: { title: 'No payment parts yet.' },
             }}
           />
         )}
@@ -1779,7 +1875,7 @@ export function FinancePage(): JSX.Element {
               resource: 'candidate-payments',
               embedded: true,
               columns: [
-                { header: 'Application', cell: (row: any) => `#${row.applicationId}` },
+                { header: 'Application', cell: (row: any) => applicationLabel(row.application) },
                 { header: 'Received', cell: (row: any) => dateTime(row.receivedAt) },
                 { header: 'Amount', cell: (row: any) => <Money amount={row.amountReceived} currency={row.currency} /> },
                 { header: 'Method', cell: (row: any) => row.paymentMethod || '—' },
@@ -1797,7 +1893,7 @@ export function FinancePage(): JSX.Element {
               resource: 'additional-charges',
               embedded: true,
               columns: [
-                { header: 'Application', cell: (row: any) => `#${row.applicationId}` },
+                { header: 'Application', cell: (row: any) => applicationLabel(row.application) },
                 { header: 'Description', cell: (row: any) => row.description },
                 { header: 'Amount', cell: (row: any) => <Money amount={row.amount} currency={row.currency} /> },
                 { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
@@ -1859,7 +1955,7 @@ export function FinancePage(): JSX.Element {
               embedded: true,
               columns: [
                 { header: 'Date', cell: (row: any) => dateOnly(row.expenseDate) },
-                { header: 'Application', cell: (row: any) => row.applicationId ? `#${row.applicationId}` : '—' },
+                { header: 'Application', cell: (row: any) => row.applicationId ? applicationLabel(row.application) : '—' },
                 { header: 'Description', cell: (row: any) => row.description },
                 { header: 'Payee', cell: (row: any) => row.payee || '—' },
                 { header: 'Amount', cell: (row: any) => <Money amount={row.amount} currency={row.currency} /> },
@@ -1894,19 +1990,19 @@ export function FinancePage(): JSX.Element {
         {isCeo && active.key === 'settlements' && (
           <ListPage<any>
             cfg={{
-              title: 'Settlements',
+              title: 'Refund calculations',
               resource: 'settlements',
               embedded: true,
               columns: [
-                { header: 'Application', cell: (row: any) => `#${row.applicationId}` },
+                { header: 'Application', cell: (row: any) => applicationLabel(row.application) },
                 { header: 'Reason', cell: (row: any) => row.reason },
                 { header: 'Deductions', cell: (row: any) => <Money amount={row.totalDeductions} currency={row.currency} /> },
                 { header: 'Refund due', cell: (row: any) => <Money amount={row.refundDue} currency={row.currency} /> },
                 { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
               ],
-              rowActions: [{ label: 'Approve', kind: 'post', path: (row: any) => `/finance/settlements/${row.id}/approve`, when: (row: any) => row.status !== 'APPROVED', confirmTitle: 'Approve this settlement?' }],
+              rowActions: [{ label: 'Approve', kind: 'post', path: (row: any) => `/finance/refund calculations/${row.id}/approve`, when: (row: any) => row.status !== 'APPROVED', confirmTitle: 'Approve this settlement?' }],
               rowTo: (row: any) => `/applications/${row.applicationId}`,
-              empty: { title: 'No settlements yet.' },
+              empty: { title: 'No refund calculations yet.' },
             }}
           />
         )}
@@ -1917,7 +2013,7 @@ export function FinancePage(): JSX.Element {
               resource: 'refund-payments',
               embedded: true,
               columns: [
-                { header: 'Settlement', cell: (row: any) => `#${row.settlementId}` },
+                { header: 'Refund calculation', cell: (row: any) => row.settlement?.reason || '-' },
                 { header: 'Refunded', cell: (row: any) => dateTime(row.refundedAt) },
                 { header: 'Amount', cell: (row: any) => <Money amount={row.amountRefunded} currency={row.currency} /> },
                 { header: 'Method', cell: (row: any) => row.paymentMethod || '—' },
@@ -1929,12 +2025,12 @@ export function FinancePage(): JSX.Element {
                   title: 'Record refund',
                   path: '/finance/refund-payments',
                   fields: [
-                    { name: 'settlementId', label: 'Settlement', type: 'select', required: true, optionsResource: { resource: 'settlements', label: (row: any) => `#${row.id} · ${row.reason}` } },
+                    { name: 'settlementId', label: 'Refund calculation', type: 'select', required: true, optionsResource: { resource: 'settlements', label: (row: any) => row.reason || '-' } },
                     { name: 'amountRefunded', label: 'Amount', type: 'number', required: true },
                     { name: 'currency', label: 'Currency', required: true },
                     { name: 'paymentMethod', label: 'Payment method' },
                     { name: 'transactionReference', label: 'Transaction reference' },
-                    { name: 'refundedAt', label: 'Refunded at', placeholder: '2026-12-01T10:00:00Z' },
+                    { name: 'refundedAt', label: 'Refunded at', type: 'datetime' },
                   ],
                 },
               },
@@ -1945,19 +2041,19 @@ export function FinancePage(): JSX.Element {
         {isCeo && active.key === 'commissions' && (
           <ListPage<any>
             cfg={{
-              title: 'Partner commissions',
+              title: 'Partner agent payments',
               resource: 'partner-commissions',
               embedded: true,
               columns: [
-                { header: 'Application', cell: (row: any) => `#${row.applicationId}` },
-                { header: 'Partner', cell: (row: any) => `#${row.referralPartnerId}` },
+                { header: 'Application', cell: (row: any) => applicationLabel(row.application) },
+                { header: 'Partner', cell: (row: any) => row.partner?.name || '-' },
                 { header: 'Agreed', cell: (row: any) => <Money amount={row.agreedAmount} currency={row.currency} /> },
                 { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
               ],
               primary: {
-                label: 'Set commission',
+                label: 'Set agent payment',
                 form: {
-                  title: 'Set commission',
+                  title: 'Set agent payment',
                   path: '/finance/commissions',
                   fields: [
                     { name: 'applicationId', label: 'Application', type: 'select', required: true, optionsResource: { resource: 'applications', label: (row: any) => row.applicationCode } },
@@ -1968,9 +2064,9 @@ export function FinancePage(): JSX.Element {
                   ],
                 },
               },
-              rowActions: [{ label: 'Record payment', kind: 'post', path: (row: any) => `/finance/commissions/${row.id}/payments`, form: (row: any) => ({ title: 'Record commission payment', path: `/finance/commissions/${row.id}/payments`, fields: [{ name: 'amountPaid', label: 'Amount', type: 'number', required: true }, { name: 'currency', label: 'Currency', required: true }, { name: 'paymentMethod', label: 'Payment method' }, { name: 'transactionReference', label: 'Transaction reference' }, { name: 'paidAt', label: 'Paid at', placeholder: '2026-12-01T10:00:00Z' }], submitLabel: 'Record' }) }],
+              rowActions: [{ label: 'Record payment', kind: 'post', path: (row: any) => `/finance/agent payments/${row.id}/payments`, form: (row: any) => ({ title: 'Record agent payment payment', path: `/finance/commissions/${row.id}/payments`, fields: [{ name: 'amountPaid', label: 'Amount', type: 'number', required: true }, { name: 'currency', label: 'Currency', required: true }, { name: 'paymentMethod', label: 'Payment method' }, { name: 'transactionReference', label: 'Transaction reference' }, { name: 'paidAt', label: 'Paid at', type: 'datetime' }], submitLabel: 'Record' }) }],
               rowTo: (row: any) => `/applications/${row.applicationId}`,
-              empty: { title: 'No commissions yet.' },
+              empty: { title: 'No agent payments yet.' },
             }}
           />
         )}
@@ -1988,7 +2084,7 @@ export function FinancePage(): JSX.Element {
                   </tr>
                 ))}
               </DataTable>
-              <p className="body-6 text-muted">Settlements recorded: {overview?.settlements ?? 0}</p>
+              <p className="body-6 text-muted">Refund calculations recorded: {overview?.settlements ?? 0}</p>
             </div>
           ) : <EmptyState title="No finance activity yet." />
         )}
@@ -2004,8 +2100,8 @@ export function UsersPage(): JSX.Element {
   const [editing, setEditing] = useState<any | null>(null);
 
   if (!isCeo) return <AccessDenied />;
-  const roleOptions = ROLES.map((value) => ({ value, label: value }));
-  const statusOptions = USER_STATUSES.map((value) => ({ value, label: value }));
+  const roleOptions = ROLES.map((value) => ({ value, label: statusLabel(value) }));
+  const statusOptions = USER_STATUSES.map((value) => ({ value, label: statusLabel(value) }));
 
   return (
     <div>
@@ -2070,7 +2166,7 @@ export function AuditPage(): JSX.Element {
   return (
     <ListPage<any>
       cfg={{
-        title: 'Audit log',
+        title: 'Activity record',
         hint: 'Recorded system activity.',
         resource: 'audit-logs',
         columns: [

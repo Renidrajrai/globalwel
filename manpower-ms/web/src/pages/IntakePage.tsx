@@ -1,3 +1,4 @@
+import { statusLabel } from '../lib/labels';
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
@@ -180,7 +181,7 @@ function FieldError({ value }: { value?: string }) {
 
 function StepProgress({ current }: { current: Step }) {
   return (
-    <nav aria-label="Intake progress">
+    <nav aria-label="Register applicant progress">
       <ol className="grid grid-cols-4 gap-2">
         {stepLabels.map((label, index) => {
           const number = (index + 1) as Step;
@@ -246,7 +247,21 @@ export default function IntakePage() {
   const [lookup, setLookup] = useState<Lookup | null>(null);
 
   // Existing or new applicant
-  const [existingId, setExistingId] = useState('');
+  const [search, setSearch] = useState('');
+  const [matches,setMatches] = useState<(Candidate & {phone?:string})[]>([]);
+  useEffect(()=>{
+    const id=new URLSearchParams(location.search).get('candidateId');
+    if(!id || !/^\d+$/.test(id))return;
+    let active=true;
+    api<{data:Candidate}>('/resource/candidates/'+id).then(r=>{if(active)choosePerson(r.data)}).catch(()=>{if(active)setMessage('Could not open this person. Search again.');});
+    return ()=>{active=false};
+  },[]);
+  useEffect(()=>{
+    let active=true; setMatches([]);
+    if(!search.trim())return;
+    const timer=setTimeout(()=>api<{data:(Candidate & {phone?:string})[]}>('/resource/candidates?pageSize=8&q='+encodeURIComponent(search)).then(r=>{if(active)setMatches(r.data)}).catch(()=>{if(active)setMessage('Could not find people. Try again.')}),200);
+    return ()=>{active=false;clearTimeout(timer)};
+  },[search]);
   const [existingMode, setExistingMode] = useState(false);
   const [candidate, setCandidate] = useState<Candidate | null>(null);
 
@@ -303,7 +318,7 @@ export default function IntakePage() {
     'DIRECT'
   );
   const [referralPartnerId, setReferralPartnerId] = useState('');
-  const [currency, setCurrency] = useState('');
+  const [currency, setCurrency] = useState('NPR');
   const [postingQuery, setPostingQuery] = useState('');
   const [selectedPostingIds, setSelectedPostingIds] = useState<number[]>(
     []
@@ -456,7 +471,7 @@ export default function IntakePage() {
     setLookupNumber('');
     setLookup(null);
 
-    setExistingId('');
+    setSearch('');
     setExistingMode(false);
     setCandidate(null);
 
@@ -492,7 +507,7 @@ export default function IntakePage() {
 
     setSourceType('DIRECT');
     setReferralPartnerId('');
-    setCurrency('');
+    setCurrency('NPR');
     setPostingQuery('');
     setSelectedPostingIds([]);
 
@@ -585,23 +600,10 @@ export default function IntakePage() {
   /*                         SELECT EXISTING APPLICANT                       */
   /* ---------------------------------------------------------------------- */
 
-  function useExisting(event: FormEvent) {
-    event.preventDefault();
-
-    const id = Number(existingId);
-
-    if (!Number.isSafeInteger(id) || id <= 0) {
-      setErrors({
-        'existing.id': 'Enter a valid applicant ID.',
-      });
-
-      setMessage('Check the highlighted fields.');
-      return;
-    }
-
+  function choosePerson(person: Candidate) {
     setMessage(null);
     setErrors({});
-    setCandidate({ id });
+    setCandidate(person);
     setUsedPassportId(null);
     setPassportChoiceMade(false);
     setUploadedPassport(null);
@@ -959,7 +961,7 @@ export default function IntakePage() {
   if (!allowed) {
     return (
       <EmptyState
-        title="Intake is available to CEO and STAFF users."
+        title="Register applicant is available to CEO and STAFF users."
         hint="Ask an administrator to update your role."
       />
     );
@@ -1047,7 +1049,7 @@ export default function IntakePage() {
     4: {
       title: 'Create the application',
       description:
-        'Choose the applicant source and the job preferences.',
+        'Choose the applicant source and the job jobs the person wants.',
     },
   }[step];
 
@@ -1062,7 +1064,7 @@ export default function IntakePage() {
   return (
     <div className="mx-auto max-w-5xl space-y-5">
       <PageHeader
-        title="Intake"
+        title="Register applicant"
         hint="Register an applicant and create their job application."
       />
 
@@ -1234,7 +1236,7 @@ export default function IntakePage() {
 
                     {candidate.status && (
                       <span>
-                        Status: {candidate.status}
+                        Status: {statusLabel(candidate.status)}
                       </span>
                     )}
                   </div>
@@ -1269,7 +1271,7 @@ export default function IntakePage() {
 
                       <p className="mt-1 text-sm text-muted">
                         You can now register a new applicant or
-                        continue with an existing applicant ID.
+                        search by name, phone or applicant code.
                       </p>
                     </div>
                   )}
@@ -1300,43 +1302,12 @@ export default function IntakePage() {
                     >
                       {existingMode
                         ? '← Register new applicant'
-                        : 'Use existing applicant ID →'}
+                        : 'Find existing applicant →'}
                     </button>
                   </div>
 
                   {existingMode ? (
-                    <form
-                      onSubmit={useExisting}
-                      className="max-w-xl space-y-4 rounded-xl border border-line bg-bg p-4 sm:p-5"
-                    >
-                      <div>
-                        <Field
-                          id="existing-id"
-                          label="Applicant ID"
-                          inputMode="numeric"
-                          required
-                          value={existingId}
-                          invalid={!!errors['existing.id']}
-                          onChange={(event) => {
-                            setExistingId(event.target.value);
-                            setMessage(null);
-                          }}
-                        />
-
-                        <FieldError
-                          value={errors['existing.id']}
-                        />
-                      </div>
-
-                      <p className="text-sm leading-6 text-muted">
-                        Use this option when you already know the
-                        applicant's registered ID.
-                      </p>
-
-                      <Button type="submit">
-                        Continue with applicant
-                      </Button>
-                    </form>
+                    <div className="space-y-2"><Field id="person-search" label="Find by name, phone or applicant code" value={search} onChange={e=>setSearch(e.target.value)} />{matches.map(person=><Button type="button" key={person.id} variant="secondary" onClick={()=>choosePerson(person)}>{candidateLabel(person)} · {person.candidateCode} · {person.phone}</Button>)}</div>
                   ) : (
                     <form
                       onSubmit={createApplicant}
@@ -2034,8 +2005,8 @@ export default function IntakePage() {
                       }
                       className={`${controlClass()} mt-2`}
                     >
-                      <option value="DIRECT">Direct</option>
-                      <option value="REFERRED">Referred</option>
+                      <option value="DIRECT">{statusLabel("DIRECT")}</option>
+                      <option value="REFERRED">{statusLabel("REFERRED")}</option>
                     </select>
                   </div>
 
@@ -2084,18 +2055,7 @@ export default function IntakePage() {
                   )}
 
                   <div>
-                    <Field
-                      id="application-currency"
-                      label="Application currency"
-                      required
-                      minLength={3}
-                      maxLength={3}
-                      value={currency}
-                      invalid={!!errors['application.currency']}
-                      onChange={(event) =>
-                        setCurrency(event.target.value.toUpperCase())
-                      }
-                    />
+                    <p>Application currency: {currency}</p>
 
                     <FieldError
                       value={errors['application.currency']}

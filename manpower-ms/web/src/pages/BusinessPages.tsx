@@ -1,5 +1,7 @@
+import { statusLabel } from '../lib/labels';
+import { FormBackdrop } from '../components/FormBackdrop';
 import { useState, type FormEvent, type JSX } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useSearchParams, Link, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { Button } from '../components/Button';
 import { DetailPage, ListPage } from '../components/engines';
@@ -72,9 +74,9 @@ export function CountryManagementDrawer({ onClose, onCreated }: { onClose: () =>
     }
   }
 
-  return <div className="fixed inset-0 z-[60] flex justify-end bg-black/40" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+  return <FormBackdrop className="fixed inset-0 z-[60] flex justify-end bg-black/40" onClose={onClose}>
     <section role="dialog" aria-modal="true" aria-label="Manage Countries" className="rise flex h-full w-full max-w-2xl flex-col border-l border-line bg-bg shadow-xl">
-      <header className="flex items-start justify-between gap-4 border-b border-line px-5 py-5 sm:px-7"><div><h2 className="heading-6">Manage Countries</h2><p className="body-6 mt-1 text-muted">This shared catalogue is used for agency locations, company locations and job destinations.</p></div><Button variant="ghost" onClick={onClose} aria-label="Close country manager">×</Button></header>
+      <header className="flex items-start justify-between gap-4 border-b border-line px-5 py-5 sm:px-7"><div><h2 className="heading-6">Manage Countries</h2><p className="body-6 mt-1 text-muted">Set the countries staff can choose.</p></div><Button variant="ghost" onClick={onClose} aria-label="Close country manager">×</Button></header>
       <div className="flex flex-wrap items-center gap-2 border-b border-line p-4 sm:px-7"><input type="search" aria-label="Search countries" placeholder="Search countries…" value={query} onChange={(e) => setQuery(e.target.value)} className="body-3 min-w-48 flex-1 rounded-lg border border-line bg-surface px-3 py-2 focus-visible:outline-2 focus-visible:outline-primary" /><select aria-label="Filter by status" value={status} onChange={(e) => setStatus(e.target.value)} className="body-6 rounded-lg border border-line bg-surface px-3 py-2"><option value="">All statuses</option><option value="true">Active</option><option value="false">Inactive</option></select>{canManage && <Button size="sm" onClick={() => { setFormError(''); setAddOpen(true); }}>+ Add Country</Button>}</div>
       <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-7">
         {notice && <p role="status" className="body-6 mb-3 rounded-lg border border-primary/30 bg-soft-matcha p-3 text-fg">{notice}</p>}
@@ -88,7 +90,7 @@ export function CountryManagementDrawer({ onClose, onCreated }: { onClose: () =>
       </div>
     </section>
     {addOpen && <div className="fixed inset-0 z-[70] grid place-items-center bg-black/40 p-4"><form role="dialog" aria-modal="true" aria-label="Add Country" onSubmit={(e) => void addCountry(e)} className="w-full max-w-md rounded-2xl border border-line bg-bg p-6 shadow-xl"><div className="flex items-center justify-between"><h3 className="heading-6">Add Country</h3><Button type="button" variant="ghost" aria-label="Close add country form" onClick={() => setAddOpen(false)}>×</Button></div><p className="body-6 mt-1 text-muted">Use the official ISO alpha-2 and alpha-3 country codes.</p><label className="title-4 mt-5 flex flex-col gap-1">Country name<input autoFocus required minLength={2} maxLength={200} value={name} onChange={(e) => setName(e.target.value)} className="body-3 rounded-lg border border-line bg-surface px-3 py-2" placeholder="Country name" /></label><div className="mt-4 grid gap-4 sm:grid-cols-2"><label className="title-4 flex flex-col gap-1">ISO alpha-2<input required minLength={2} maxLength={2} value={iso2} onChange={(e) => setIso2(e.target.value.toUpperCase())} className="body-3 rounded-lg border border-line bg-surface px-3 py-2" placeholder="NP" /></label><label className="title-4 flex flex-col gap-1">ISO alpha-3<input required minLength={3} maxLength={3} value={iso3} onChange={(e) => setIso3(e.target.value.toUpperCase())} className="body-3 rounded-lg border border-line bg-surface px-3 py-2" placeholder="NPL" /></label></div><label className="title-4 mt-4 flex items-center gap-2"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} className="h-4 w-4 rounded border-line" />Active</label>{formError && <p role="alert" className="body-6 mt-3 text-danger">{formError}</p>}<div className="mt-6 flex justify-end gap-2"><Button type="button" variant="secondary" onClick={() => setAddOpen(false)}>Cancel</Button><Button type="submit" disabled={saving || !canManage}>{saving ? 'Adding…' : 'Add Country'}</Button></div></form></div>}
-  </div>;
+  </FormBackdrop>;
 }
 
 function LinkHistory({ agencyId, companyId }: { agencyId?: string; companyId?: string }): JSX.Element {
@@ -142,10 +144,10 @@ function AgencyCompanyDialog({ agencyId, onClose, onSaved }: { agencyId: string;
     {mode==='existing' ? <div className="mt-4 space-y-3"><label className="title-4 block">Search companies<input className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2" type="search" value={companySearch} onChange={(e)=>setCompanySearch(e.target.value)} placeholder="Company name" /></label><label className="title-4 block">Company<select required value={companyId} onChange={(e)=>setCompanyId(e.target.value)} className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2"><option value="">Choose a company</option>{existing.map((item)=><option value={item.id} key={item.id}>{item.name}</option>)}</select></label>{!companies.loading && existing.length===0 && <p className="body-6 text-muted">No companies match your search. You can create one from the other option.</p>}</div> : <div className="mt-4 grid gap-3 sm:grid-cols-2">
       <label className="title-4 sm:col-span-2">Company name<input required minLength={2} value={company.name} onChange={(e)=>setCompany({...company,name:e.target.value})} className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2"/></label>
       <label className="title-4">Company country<select required value={company.countryId} onChange={(e)=>setCompany({...company,countryId:e.target.value})} className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2"><option value="">Choose country</option>{countries.data.map((c)=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-      <label className="title-4">Status<select value={company.status} onChange={(e)=>setCompany({...company,status:e.target.value})} className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2"><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></label>
+      <label className="title-4">Status<select value={company.status} onChange={(e)=>setCompany({...company,status:e.target.value})} className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2"><option value="ACTIVE">{statusLabel("ACTIVE")}</option><option value="INACTIVE">Inactive</option></select></label>
       {(['contactName','phone','email','address'] as const).map((key)=><label key={key} className="title-4">{{contactName:'Contact person',phone:'Phone',email:'Email',address:'Address'}[key]}<input type={key==='email'?'email':'text'} value={company[key]} onChange={(e)=>setCompany({...company,[key]:e.target.value})} className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2"/></label>)}
     </div>}
-    <h3 className="title-3 mt-5">Relationship details</h3><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="title-4">Started on<input required type="date" value={startedAt} onChange={(e)=>setStartedAt(e.target.value)} className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2"/></label><label className="title-4">Ended on<input type="date" value={endedAt} onChange={(e)=>setEndedAt(e.target.value)} className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2"/></label><label className="title-4">Relationship status<select value={status} onChange={(e)=>setStatus(e.target.value)} className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2"><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></label><label className="title-4 sm:col-span-2">Notes<textarea value={notes} maxLength={1000} onChange={(e)=>setNotes(e.target.value)} className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2"/></label></div>
+    <h3 className="title-3 mt-5">Relationship details</h3><div className="mt-3 grid gap-3 sm:grid-cols-2"><label className="title-4">Started on<input required type="date" value={startedAt} onChange={(e)=>setStartedAt(e.target.value)} className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2"/></label><label className="title-4">Ended on<input type="date" value={endedAt} onChange={(e)=>setEndedAt(e.target.value)} className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2"/></label><label className="title-4">Relationship status<select value={status} onChange={(e)=>setStatus(e.target.value)} className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2"><option value="ACTIVE">{statusLabel("ACTIVE")}</option><option value="INACTIVE">Inactive</option></select></label><label className="title-4 sm:col-span-2">Notes<textarea value={notes} maxLength={1000} onChange={(e)=>setNotes(e.target.value)} className="body-3 mt-1 w-full rounded-lg border border-line bg-bg px-3 py-2"/></label></div>
     {error && <p role="alert" className="body-6 mt-3 text-danger">{error}</p>}<div className="mt-5 flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" disabled={busy || (mode==='existing'&&!companyId)}>{busy?'Saving…':mode==='existing'?'Link company':'Create and link company'}</Button></div>
   </form></div>;
 }
@@ -153,7 +155,7 @@ function AgencyCompanyDialog({ agencyId, onClose, onSaved }: { agencyId: string;
 function LinkList({ agencyId, companyId }: { agencyId?: string; companyId?: string }): JSX.Element {
   const fixed: Record<string, string> = agencyId ? { agencyId } : { companyId: companyId ?? '' };
   const linkForm = {
-    title: 'Add agency-company link',
+    title: 'Add agency works with company',
     path: '/catalogue/links',
     fields: [
       ...(agencyId ? [{ name: 'agencyId', label: 'Agency', type: 'hidden' as const }] : [{ name: 'agencyId', label: 'Agency', type: 'select' as const, required: true, optionsResource: { resource: 'agencies', label: (row: any) => row.name } }]),
@@ -180,7 +182,7 @@ function LinkList({ agencyId, companyId }: { agencyId?: string; companyId?: stri
       { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
       { header: 'Notes', cell: (row: any) => row.notes || '—' },
     ],
-    rowActions: [{ label: 'Edit link', perm: ['CEO', 'STAFF'], form: (row: any) => ({ title: 'Edit agency-company link', path: `/catalogue/links/${row.id}`, method: 'PATCH' as const, fields: linkFields }), initial: linkInitial }],
+    rowActions: [{ label: 'Edit link', perm: ['CEO', 'STAFF'], form: (row: any) => ({ title: 'Edit agency works with company', path: `/catalogue/links/${row.id}`, method: 'PATCH' as const, fields: linkFields }), initial: linkInitial }],
     primary: { label: 'Add link', perm: ['CEO', 'STAFF'], form: linkForm, initial: { agencyId: agencyId ?? '', companyId: companyId ?? '', ...linkInitial({ status: 'ACTIVE' }) } },
     empty: { title: 'No agency-company links yet.', hint: 'Add a link with the date the relationship started.' },
   }} />;
@@ -190,7 +192,7 @@ function AgencyDetail(): JSX.Element {
   const { id = '' } = useParams();
   const countries = useResource<any>('countries', {}, 1, 200);
   const countryName = (countryId: any) => countries.data.find((row) => String(row.id) === String(countryId))?.name || 'Country not set';
-  return <DetailPage cfg={{ resource: 'agencies', backLink: { to: '/agencies', label: 'Back to Agencies' }, title: (row) => row.name, hint: (row) => `Overseas agency · ${countryName(row.countryId)}`, primary: { label: 'Edit agency', perm: ['CEO','STAFF'], form: { title: 'Edit overseas agency', path: `/resource/agencies/${id}`, method: 'PATCH', fields: [
+  return <DetailPage cfg={{ resource: 'agencies', backLink: { to: '/agencies', label: 'Back to Agencies' }, title: (row) => row.name, hint: (row) => `Foreign agency · ${countryName(row.countryId)}`, primary: { label: 'Edit agency', perm: ['CEO','STAFF'], form: { title: 'Edit foreign agency', path: `/resource/agencies/${id}`, method: 'PATCH', fields: [
     { name: 'countryId', label: 'Country', type: 'select', required: true, optionsResource: { resource: 'countries', label: (country: any) => country.name } },
     { name: 'name', label: 'Agency name', required: true }, { name: 'contactName', label: 'Contact person' }, { name: 'phone', label: 'Phone' }, { name: 'email', label: 'Email' }, { name: 'address', label: 'Address' }, { name: 'status', label: 'Status', type: 'select', options: statusOptions },
   ] } }, fields: [
@@ -210,37 +212,44 @@ export function AgenciesPage(): JSX.Element {
   const { can } = useAuth();
   const { id } = useParams();
   const [tab, setTab] = useState('agencies');
-  const [countriesOpen, setCountriesOpen] = useState(false);
+  const [countryParams, setCountryParams] = useSearchParams();
+  const countriesOpen = countryParams.get('manageCountries') === '1';
+  function setCountriesOpen(open: boolean) {
+    const next = new URLSearchParams(countryParams);
+    if (open) next.set('manageCountries', '1');
+    else next.delete('manageCountries');
+    setCountryParams(next, { replace: !open });
+  }
   const countries = useResource<any>('countries', {}, 1, 200);
   const canManage = can('CEO', 'STAFF');
   const countryName = (countryId: any) => countries.data.find((row) => String(row.id) === String(countryId))?.name || '—';
   if (!canManage) return <EmptyState title="You do not have access to this page." />;
   if (id) return <AgencyDetail />;
-  return <div><PageHeader title="Agencies" hint="Manage overseas agencies, referral partners and their company links." actions={tab === 'agencies' ? <Button variant="secondary" onClick={() => setCountriesOpen(true)}>Manage Countries</Button> : undefined} />
-    <div role="tablist" aria-label="Agency types" className="mb-5 flex gap-2 border-b border-line pb-2">{[{ key: 'agencies', label: 'Overseas Agencies' }, { key: 'referrals', label: 'Referral Partners' }].map((item) => <Button key={item.key} role="tab" aria-selected={tab === item.key} variant={tab === item.key ? 'primary' : 'ghost'} onClick={() => setTab(item.key)}>{item.label}</Button>)}</div>
-    {tab === 'agencies' ? <ListPage cfg={{ title: 'Overseas Agencies', hint: 'Foreign agencies that supply job demands.', resource: 'agencies', wideSearch: true, embedded: true, columns: [
+  return <div><PageHeader title="Agencies" hint="Manage foreign agencies, agents (Nepal) and their company links." actions={tab === 'agencies' ? <Button variant="secondary" onClick={() => setCountriesOpen(true)}>Manage Countries</Button> : undefined} />
+    <div role="tablist" aria-label="Agency types" className="mb-5 flex gap-2 border-b border-line pb-2">{[{ key: 'agencies', label: 'Foreign agencies' }, { key: 'referrals', label: 'Agents (Nepal)' }].map((item) => <Button key={item.key} role="tab" aria-selected={tab === item.key} variant={tab === item.key ? 'primary' : 'ghost'} onClick={() => setTab(item.key)}>{item.label}</Button>)}</div>
+    {tab === 'agencies' ? <ListPage cfg={{ title: 'Foreign agencies', hint: 'Foreign agencies that supply job job orders.', resource: 'agencies', wideSearch: true, embedded: true, columns: [
       { header: 'Agency', cell: (row: any) => row.name },
       { header: 'Country', cell: (row: any) => countryName(row.countryId) },
       { header: 'Contact', cell: (row: any) => row.contactName || row.phone || row.email || '—' },
       { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
     ], rowTo: (row: any) => `/agencies/${row.id}`, rowActions: [
-      { label: 'Edit', perm: ['CEO', 'STAFF'], form: (row: any) => ({ title: 'Edit overseas agency', path: `/resource/agencies/${row.id}`, method: 'PATCH' as const, fields: [
+      { label: 'Edit', perm: ['CEO', 'STAFF'], form: (row: any) => ({ title: 'Edit foreign agency', path: `/resource/agencies/${row.id}`, method: 'PATCH' as const, fields: [
         { name: 'countryId', label: 'Country', type: 'select', required: true, optionsResource: { resource: 'countries', label: (country: any) => country.name } },
         { name: 'name', label: 'Agency name', required: true }, { name: 'contactName', label: 'Contact person' }, { name: 'phone', label: 'Phone' }, { name: 'email', label: 'Email' }, { name: 'address', label: 'Address' }, { name: 'status', label: 'Status', type: 'select', options: statusOptions },
       ] }), initial: (row: any) => ({ ...row, countryId: String(row.countryId) }) },
       { label: (row: any) => row.status === 'ACTIVE' ? 'Deactivate' : 'Activate', perm: ['CEO', 'STAFF'], method: 'PATCH', path: (row: any) => `/resource/agencies/${row.id}`, body: (row: any) => ({ status: row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' }) },
-    ], primary: { label: 'Add overseas agency', perm: ['CEO', 'STAFF'], form: { title: 'Add overseas agency', path: '/resource/agencies', fields: [
+    ], primary: { label: 'Add foreign agency', perm: ['CEO', 'STAFF'], form: { title: 'Add foreign agency', path: '/resource/agencies', fields: [
       { name: 'countryId', label: 'Country', type: 'select', required: true, optionsResource: { resource: 'countries', label: (row: any) => row.name } },
       { name: 'name', label: 'Agency name', required: true }, { name: 'contactName', label: 'Contact person' }, { name: 'phone', label: 'Phone' }, { name: 'email', label: 'Email' }, { name: 'address', label: 'Address' }, { name: 'status', label: 'Status', type: 'select', options: statusOptions },
-    ] }, initial: { status: 'ACTIVE' } }, empty: { title: 'No overseas agencies yet.' } }} /> : <ListPage cfg={{ title: 'Referral Partners', hint: 'Nepal-side sources who refer applicants.', resource: 'referral-partners', wideSearch: true, embedded: true, columns: [
-      { header: 'Referral partner', cell: (row: any) => row.name },
+    ] }, initial: { status: 'ACTIVE' } }, empty: { title: 'No foreign agencies yet.' } }} /> : <ListPage cfg={{ title: 'Agents (Nepal)', hint: 'Nepal-side sources who refer applicants.', resource: 'referral-partners', wideSearch: true, embedded: true, columns: [
+      { header: 'Agent (Nepal)', cell: (row: any) => row.name },
       { header: 'Phone', cell: (row: any) => row.phone || '—' },
       { header: 'Address', cell: (row: any) => row.address || '—' },
       { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
     ], rowActions: [
-      { label: 'Edit', perm: ['CEO', 'STAFF'], form: (row: any) => ({ title: 'Edit referral partner', path: `/resource/referral-partners/${row.id}`, method: 'PATCH' as const, fields: [{ name: 'name', label: 'Name', required: true }, { name: 'phone', label: 'Phone' }, { name: 'address', label: 'Address' }, { name: 'status', label: 'Status', type: 'select', options: statusOptions }] }), initial: (row: any) => row },
+      { label: 'Edit', perm: ['CEO', 'STAFF'], form: (row: any) => ({ title: 'Edit agent (Nepal)', path: `/resource/referral-partners/${row.id}`, method: 'PATCH' as const, fields: [{ name: 'name', label: 'Name', required: true }, { name: 'phone', label: 'Phone' }, { name: 'address', label: 'Address' }, { name: 'status', label: 'Status', type: 'select', options: statusOptions }] }), initial: (row: any) => row },
       { label: (row: any) => row.status === 'ACTIVE' ? 'Deactivate' : 'Activate', perm: ['CEO', 'STAFF'], method: 'PATCH', path: (row: any) => `/resource/referral-partners/${row.id}`, body: (row: any) => ({ status: row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' }) },
-    ], primary: { label: 'Add referral partner', perm: ['CEO', 'STAFF'], form: { title: 'Add referral partner', path: '/resource/referral-partners', fields: [{ name: 'name', label: 'Name', required: true }, { name: 'phone', label: 'Phone' }, { name: 'address', label: 'Address' }, { name: 'status', label: 'Status', type: 'select', options: statusOptions }] }, initial: { status: 'ACTIVE' } }, empty: { title: 'No referral partners have been added yet.' } }} />}{countriesOpen && <CountryManagementDrawer onClose={() => setCountriesOpen(false)} onCreated={() => countries.reload()} />}
+    ], primary: { label: 'Add agent (Nepal)', perm: ['CEO', 'STAFF'], form: { title: 'Add agent (Nepal)', path: '/resource/referral-partners', fields: [{ name: 'name', label: 'Name', required: true }, { name: 'phone', label: 'Phone' }, { name: 'address', label: 'Address' }, { name: 'status', label: 'Status', type: 'select', options: statusOptions }] }, initial: { status: 'ACTIVE' } }, empty: { title: 'No agents (Nepal) have been added yet.' } }} />}{countriesOpen && <CountryManagementDrawer onClose={() => setCountriesOpen(false)} onCreated={() => countries.reload()} />}
   </div>;
 }
 
@@ -259,7 +268,7 @@ function CompanyDetail(): JSX.Element {
   ], tabs: [
     { key: 'links', label: 'Agency links', render: () => <section>
       <h2 className="title-2">Agency links</h2>
-      <p className="body-6 mt-1 text-muted">Overseas agencies working with this company and the dates of each relationship.</p>
+      <p className="body-6 mt-1 text-muted">Foreign agencies working with this company and the dates of each relationship.</p>
       <div className="mt-4"><LinkList companyId={id} /></div>
     </section> },
     { key: 'history', label: 'Dated link history', render: () => <LinkHistory companyId={id} /> },
@@ -274,7 +283,7 @@ export function CompaniesPage(): JSX.Element {
   const countryName = (countryId: any) => countries.data.find((row) => String(row.id) === String(countryId))?.name || '—';
   if (!canManage) return <EmptyState title="You do not have access to this page." />;
   if (id || companyId) return <CompanyDetail />;
-  return <div><PageHeader title="Companies" hint="Manage companies and their overseas agency links." />
+  return <div><PageHeader title="Companies" hint="Manage companies and their foreign agency links." />
     <ListPage cfg={{ title: 'Companies', resource: 'companies', wideSearch: true, embedded: true, columns: [
       { header: 'Company', cell: (row: any) => row.name },
       { header: 'Country', cell: (row: any) => countryName(row.countryId) },

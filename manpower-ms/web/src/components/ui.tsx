@@ -1,3 +1,7 @@
+import { statusLabel } from '../lib/labels';
+import { NepalDateTime } from './NepalDateTime';
+import { CurrencySelect } from '../components/CurrencySelect';
+import { FormBackdrop } from '../components/FormBackdrop';
 import { useEffect, useState, type FormEvent, type JSX, type ReactNode } from 'react';
 import { ApiError } from '../lib/api';
 import { postJson, useResource } from '../lib/useApi';
@@ -11,11 +15,9 @@ function errorText(err: unknown): string {
 function Modal({ open, title, onClose, children }: { open: boolean; title: string; onClose: () => void; children: ReactNode }) {
   if (!open) return null;
   return (
-    <div
+    <FormBackdrop
       className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      onClose={onClose}
     >
       <div role="dialog" aria-modal="true" aria-label={title} className="rise w-full max-w-lg rounded-2xl border border-line bg-bg p-6">
         <div className="flex items-start justify-between gap-4">
@@ -31,7 +33,7 @@ function Modal({ open, title, onClose, children }: { open: boolean; title: strin
         </div>
         {children}
       </div>
-    </div>
+    </FormBackdrop>
   );
 }
 
@@ -51,7 +53,7 @@ export function StatusBadge({ value }: { value: string }): JSX.Element {
   const bad = value === 'REJECTED' || value === 'CLOSED_UNSUCCESSFULLY';
   return (
     <span className={`caption-4 inline-flex w-fit rounded-md bg-surface px-2 py-0.5 ${bad ? 'text-danger' : 'text-fg'}`}>
-      {value}
+      {statusLabel(value)}
     </span>
   );
 }
@@ -171,7 +173,7 @@ export function ReasonDialog({
 export type FieldDef = {
   name: string;
   label: string;
-  type?: 'text' | 'number' | 'date' | 'select' | 'textarea' | 'boolean' | 'password' | 'hidden';
+  type?: 'datetime' | 'text' | 'number' | 'date' | 'select' | 'textarea' | 'boolean' | 'password' | 'hidden';
   required?: boolean;
   placeholder?: string;
   options?: { value: string; label: string }[];
@@ -204,6 +206,8 @@ function FieldControl({
   const optionsResource = field.optionsResource;
   const { data: optionRows } = useResource<any>(optionsResource?.resource ?? '', optionsResource?.params, 1, 200);
 
+  if (field.type === 'datetime') return <label>{field.label}<NepalDateTime value={String(value)} onChange={onChange} required={field.required} /></label>;
+  if (field.name === 'currency') return <label>Currency <CurrencySelect value={String(value)} onChange={e => onChange(e.target.value)} /></label>;
   if (field.type === 'hidden') return <input id={id} type="hidden" value={String(value)} readOnly />;
 
   if (field.type === 'boolean') {
@@ -303,7 +307,7 @@ export function FormDialog({
   useEffect(() => {
     const next: Record<string, string | boolean> = {};
     for (const field of form?.fields ?? []) {
-      const raw = initial?.[field.name];
+      const raw = initial?.[field.name] ?? (field.name === 'currency' ? 'NPR' : undefined);
       next[field.name] = field.type === 'boolean' ? Boolean(raw) : raw === undefined || raw === null ? '' : String(raw);
     }
     setValues(next);
@@ -321,7 +325,8 @@ export function FormDialog({
     const body: Record<string, unknown> = {};
     for (const field of form.fields) {
       const value = values[field.name];
-      if (field.type === 'number') body[field.name] = Number(value);
+      if (field.type === 'datetime') body[field.name] = value || null;
+      else if (field.type === 'number') body[field.name] = Number(value);
       else if (field.type === 'boolean') body[field.name] = Boolean(value);
       else body[field.name] = String(value ?? '');
     }

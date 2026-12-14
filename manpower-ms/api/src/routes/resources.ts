@@ -1,3 +1,5 @@
+import { applicationSearch } from '../lib/applicationSearch';
+import { candidateSearchWhere } from '../lib/candidateSearch';
 import { Router } from 'express';
 import type { RequestHandler } from 'express';
 import { Prisma, type Role } from '@prisma/client';
@@ -25,6 +27,7 @@ type Resource = {
   include?: object;
 };
 
+const applicationLabel = { select: { applicationCode: true, candidate: { select: { firstName: true, lastName: true } } } };
 const resources: Record<string, Resource> = {
   countries: { delegate: 'country', read: ALL, write: ALL, fields: ['name', 'iso2', 'iso3', 'active'], bools: ['active'], search: ['name', 'iso2', 'iso3'], filters: ['active'], orderBy: { name: 'asc' } },
   agencies: { delegate: 'overseasAgency', read: ALL, write: ALL, fields: ['countryId', 'name', 'contactName', 'phone', 'email', 'address', 'status'], ints: ['countryId'], search: ['name', 'contactName'], filters: ['countryId', 'status'], orderBy: { name: 'asc' } },
@@ -39,31 +42,43 @@ const resources: Record<string, Resource> = {
   candidates: { delegate: 'candidate', read: ALL, write: ALL, fields: ['candidateCode', 'firstName', 'lastName', 'dateOfBirth', 'phone', 'email', 'address', 'status'], search: ['candidateCode', 'firstName', 'lastName', 'phone'], filters: ['status'], orderBy: { id: 'desc' } },
   'candidate-passports': { delegate: 'candidatePassport', read: ALL, fields: ['candidateId', 'storedFileId', 'issueDate', 'expiryDate', 'isCurrent'], ints: ['candidateId', 'storedFileId'], bools: ['isCurrent'], filters: ['candidateId', 'isCurrent'] },
   'candidate-documents': { delegate: 'candidateDocument', read: ALL, fields: ['candidateId', 'storedFileId', 'documentType', 'versionNumber', 'isCurrent'], ints: ['candidateId', 'storedFileId', 'versionNumber'], bools: ['isCurrent'], filters: ['candidateId', 'documentType', 'isCurrent'] },
-  applications: { delegate: 'application', read: ALL, write: ALL, fields: ['candidateId', 'referralPartnerId', 'usedPassportId', 'selectedJobPostingId', 'priceVersionId', 'applicationCode', 'sourceType', 'status', 'holdReason', 'agreedBaseAmount', 'agreedTotalSnapshot', 'currency', 'appliedAt', 'closedAt'], updateFields: ['status', 'holdReason', 'closedAt'], ints: ['candidateId', 'referralPartnerId', 'usedPassportId', 'selectedJobPostingId', 'priceVersionId'], search: ['applicationCode'], filters: ['candidateId', 'referralPartnerId', 'selectedJobPostingId', 'status'], orderBy: { id: 'desc' }, include: { candidate: true, referralPartner: true, selectedJobPosting: { include: { jobTitle: true } } } },
+  applications: { delegate: 'application', read: ALL, write: ALL, fields: ['candidateId', 'referralPartnerId', 'usedPassportId', 'selectedJobPostingId', 'priceVersionId', 'applicationCode', 'sourceType', 'status', 'holdReason', 'agreedBaseAmount', 'agreedTotalSnapshot', 'currency', 'appliedAt', 'closedAt'], createFields: ['candidateId', 'referralPartnerId', 'usedPassportId', 'selectedJobPostingId', 'priceVersionId', 'applicationCode', 'sourceType', 'holdReason', 'agreedBaseAmount', 'agreedTotalSnapshot', 'currency', 'appliedAt'], updateFields: [], ints: ['candidateId', 'referralPartnerId', 'usedPassportId', 'selectedJobPostingId', 'priceVersionId'], search: ['applicationCode'], filters: ['candidateId', 'referralPartnerId', 'selectedJobPostingId', 'status', 'sourceType'], orderBy: { id: 'desc' }, include: { candidate: true, referralPartner: true, selectedJobPosting: { include: { jobTitle: true } } } },
   preferences: { delegate: 'applicationJobPreference', read: ALL, write: ALL, fields: ['applicationId', 'jobPostingId', 'preferenceOrder', 'outcome'], ints: ['applicationId', 'jobPostingId', 'preferenceOrder'], filters: ['applicationId', 'jobPostingId'] },
   'application-documents': { delegate: 'applicationDocument', read: ALL, fields: ['applicationId', 'storedFileId', 'documentType', 'documentNumber', 'issueDate', 'expiryDate', 'verificationStatus', 'versionNumber', 'isCurrent'], ints: ['applicationId', 'storedFileId', 'versionNumber'], bools: ['isCurrent'], filters: ['applicationId', 'documentType', 'isCurrent'] },
   'timeline-events': { delegate: 'applicationTimelineEvent', read: ALL, fields: ['applicationId', 'performedById', 'eventType', 'title', 'description', 'fromStatus', 'toStatus', 'occurredAt'], ints: ['applicationId', 'performedById'], filters: ['applicationId', 'eventType'], orderBy: { occurredAt: 'desc' } },
   interviews: { delegate: 'applicationInterview', read: ALL, write: ALL, fields: ['applicationId', 'jobPostingId', 'roundType', 'scheduledAt', 'completedAt', 'result', 'notes', 'recordedById'], ints: ['applicationId', 'jobPostingId', 'recordedById'], filters: ['applicationId', 'jobPostingId'] },
   deployment: { delegate: 'applicationDeployment', read: ALL, write: ALL, fields: ['applicationId', 'status', 'sentToCompanyAt', 'sentTo', 'departedNepalAt', 'flightReference', 'arrivedAt', 'joinedCompanyAt', 'notes', 'updatedById'], ints: ['applicationId', 'updatedById'], filters: ['status'] },
   'payment-plan-templates': { delegate: 'paymentPlanTemplate', read: ALL, write: ALL, fields: ['name', 'minTotalAmount', 'maxTotalAmount', 'currency', 'status'], search: ['name'], filters: ['status'], include: { stages: true } },
-  'payment-plan-stages': { delegate: 'paymentPlanStage', read: ALL, write: ALL, fields: ['paymentPlanTemplateId', 'sequenceNumber', 'milestoneName', 'triggerEvent', 'percentage'], ints: ['paymentPlanTemplateId', 'sequenceNumber'], filters: ['paymentPlanTemplateId'] },
-  'application-payment-plans': { delegate: 'applicationPaymentPlan', read: ALL, fields: ['applicationId', 'paymentPlanTemplateId', 'agreedAmountSnapshot', 'currency', 'createdAt'], ints: ['applicationId', 'paymentPlanTemplateId'], filters: ['applicationId'], include: { installments: true } },
-  installments: { delegate: 'applicationInstallment', read: ALL, fields: ['applicationPaymentPlanId', 'sequenceNumber', 'milestoneNameSnapshot', 'triggerEventSnapshot', 'percentageSnapshot', 'amountDue', 'triggeredAt', 'dueDate', 'status'], ints: ['applicationPaymentPlanId', 'sequenceNumber'], filters: ['status'], orderBy: { sequenceNumber: 'asc' }, include: { allocations: true } },
-  'candidate-payments': { delegate: 'candidatePayment', read: ALL, write: ALL, fields: ['applicationId', 'amountReceived', 'currency', 'paymentMethod', 'transactionReference', 'receivedAt', 'receivedById', 'receiptFileId'], ints: ['applicationId', 'receivedById', 'receiptFileId'], filters: ['applicationId', 'currency'], orderBy: { receivedAt: 'desc' }, include: { allocations: true } },
+  'payment-plan-stages': { delegate: 'paymentPlanStage', read: ALL, write: ALL, fields: ['paymentPlanTemplateId', 'sequenceNumber', 'milestoneName', 'triggerEvent', 'percentage'], ints: ['paymentPlanTemplateId', 'sequenceNumber'], filters: ['paymentPlanTemplateId'], include: { template: { select: { name: true } } } },
+  'application-payment-plans': { delegate: 'applicationPaymentPlan', read: ALL, fields: ['applicationId', 'paymentPlanTemplateId', 'agreedAmountSnapshot', 'currency', 'createdAt'], ints: ['applicationId', 'paymentPlanTemplateId'], filters: ['applicationId'], include: { application: applicationLabel, template: { select: { name: true } }, installments: true } },
+  installments: { delegate: 'applicationInstallment', read: ALL, fields: ['applicationPaymentPlanId', 'sequenceNumber', 'milestoneNameSnapshot', 'triggerEventSnapshot', 'percentageSnapshot', 'amountDue', 'triggeredAt', 'dueDate', 'status'], ints: ['applicationPaymentPlanId', 'sequenceNumber'], filters: ['status'], orderBy: { sequenceNumber: 'asc' }, include: { paymentPlan: { select: { application: applicationLabel } }, allocations: true } },
+  'candidate-payments': { delegate: 'candidatePayment', read: ALL, write: ALL, fields: ['applicationId', 'amountReceived', 'currency', 'paymentMethod', 'transactionReference', 'receivedAt', 'receivedById', 'receiptFileId'], ints: ['applicationId', 'receivedById', 'receiptFileId'], filters: ['applicationId', 'currency'], orderBy: { receivedAt: 'desc' }, include: { application: applicationLabel, allocations: true } },
   'payment-allocations': { delegate: 'paymentAllocation', read: ALL, fields: ['candidatePaymentId', 'installmentId', 'additionalChargeId', 'amount'], ints: ['candidatePaymentId', 'installmentId', 'additionalChargeId'], filters: ['candidatePaymentId', 'installmentId', 'additionalChargeId'] },
   'application-price-components': { delegate: 'applicationPriceComponent', read: ALL, fields: ['applicationId', 'componentName', 'amount', 'currency'], ints: ['applicationId'], filters: ['applicationId'] },
   'additional-charges': { delegate: 'applicationAdditionalCharge', read: ALL, fields: ['applicationId', 'description', 'amount', 'currency', 'status', 'chargedAt'], ints: ['applicationId'], filters: ['applicationId', 'status'], include: { allocations: true, application: { include: { candidate: true } } } },
-  settlements: { delegate: 'applicationSettlement', read: CEO, write: CEO, fields: ['applicationId', 'reason', 'totalReceivedSnapshot', 'totalDeductions', 'refundDue', 'currency', 'status', 'calculatedAt', 'recordedById'], ints: ['applicationId', 'recordedById'], filters: ['applicationId', 'status'], include: { lines: true, refunds: true } },
+  settlements: { delegate: 'applicationSettlement', read: CEO, write: CEO, fields: ['applicationId', 'reason', 'totalReceivedSnapshot', 'totalDeductions', 'refundDue', 'currency', 'status', 'calculatedAt', 'recordedById'], ints: ['applicationId', 'recordedById'], filters: ['applicationId', 'status'], include: { application: applicationLabel, lines: true, refunds: true } },
   'settlement-lines': { delegate: 'settlementLine', read: CEO, write: CEO, fields: ['settlementId', 'companyExpenseId', 'deductionType', 'description', 'retainedAmount', 'currency'], ints: ['settlementId', 'companyExpenseId'], filters: ['settlementId'] },
-  'refund-payments': { delegate: 'refundPayment', read: CEO, write: CEO, fields: ['settlementId', 'amountRefunded', 'currency', 'paymentMethod', 'transactionReference', 'refundedAt', 'paidById', 'receiptFileId'], ints: ['settlementId', 'paidById', 'receiptFileId'], filters: ['settlementId'] },
-  'partner-commissions': { delegate: 'partnerCommission', read: CEO, write: CEO, fields: ['applicationId', 'referralPartnerId', 'agreedAmount', 'currency', 'status', 'notes', 'setAt'], ints: ['applicationId', 'referralPartnerId'], filters: ['applicationId', 'referralPartnerId', 'status'], include: { payments: true } },
+  'refund-payments': { delegate: 'refundPayment', read: CEO, write: CEO, fields: ['settlementId', 'amountRefunded', 'currency', 'paymentMethod', 'transactionReference', 'refundedAt', 'paidById', 'receiptFileId'], ints: ['settlementId', 'paidById', 'receiptFileId'], filters: ['settlementId'], include: { settlement: { select: { reason: true } } } },
+  'partner-commissions': { delegate: 'partnerCommission', read: CEO, write: CEO, fields: ['applicationId', 'referralPartnerId', 'agreedAmount', 'currency', 'status', 'notes', 'setAt'], ints: ['applicationId', 'referralPartnerId'], filters: ['applicationId', 'referralPartnerId', 'status'], include: { application: applicationLabel, partner: { select: { name: true } }, payments: true } },
   'commission-payments': { delegate: 'commissionPayment', read: CEO, write: CEO, fields: ['commissionId', 'amountPaid', 'currency', 'paymentMethod', 'transactionReference', 'paidAt', 'paidById'], ints: ['commissionId', 'paidById'], filters: ['commissionId'] },
-  'expense-categories': { delegate: 'expenseCategory', read: ALL, write: CEO, fields: ['parentCategoryId', 'name', 'scope', 'description', 'active'], ints: ['parentCategoryId'], bools: ['active'], search: ['name'], filters: ['parentCategoryId', 'scope', 'active'], orderBy: { name: 'asc' } },
-  'company-expenses': { delegate: 'companyExpense', read: CEO, write: CEO, fields: ['applicationId', 'expenseCategoryId', 'description', 'payee', 'amount', 'currency', 'expenseDate', 'expenseFrequency', 'paymentStatus', 'paidAt', 'paymentMethod', 'reference', 'receiptFileId', 'recordedById'], ints: ['applicationId', 'expenseCategoryId', 'receiptFileId', 'recordedById'], filters: ['applicationId', 'expenseCategoryId', 'paymentStatus'], orderBy: { expenseDate: 'desc' } },
+  'expense-categories': { delegate: 'expenseCategory', read: ALL, write: CEO, fields: ['parentCategoryId', 'name', 'scope', 'description', 'active'], ints: ['parentCategoryId'], bools: ['active'], search: ['name'], filters: ['parentCategoryId', 'scope', 'active'], orderBy: { name: 'asc' }, include: { parent: { select: { name: true } } } },
+  'company-expenses': { delegate: 'companyExpense', read: CEO, write: CEO, fields: ['applicationId', 'expenseCategoryId', 'description', 'payee', 'amount', 'currency', 'expenseDate', 'expenseFrequency', 'paymentStatus', 'paidAt', 'paymentMethod', 'reference', 'receiptFileId', 'recordedById'], ints: ['applicationId', 'expenseCategoryId', 'receiptFileId', 'recordedById'], filters: ['applicationId', 'expenseCategoryId', 'paymentStatus'], orderBy: { expenseDate: 'desc' }, include: { application: applicationLabel } },
   files: { delegate: 'storedFile', read: ALL, fields: ['originalFileName', 'mimeType', 'fileSize', 'uploadedById'], ints: ['uploadedById'] },
-  'audit-logs': { delegate: 'auditLog', read: CEO, fields: ['userId', 'action', 'entityType', 'entityId', 'beforeData', 'afterData', 'occurredAt'], ints: ['userId'], search: ['action', 'entityType'], filters: ['userId', 'entityType'], orderBy: { occurredAt: 'desc' } },
+  'audit-logs': { delegate: 'auditLog', read: CEO, fields: ['userId', 'action', 'entityType', 'entityId', 'beforeData', 'afterData', 'occurredAt'], ints: ['userId'], search: ['action', 'entityType'], filters: ['userId', 'entityType'], orderBy: { occurredAt: 'desc' }, include: { user: { select: { fullName: true } } } },
 };
 
+async function saveJobTitle(data:Record<string,any>,id?:number){
+  return prisma.$transaction(async tx=>{
+    await tx.$executeRaw`LOCK TABLE job_title IN SHARE ROW EXCLUSIVE MODE`;
+    if(data.name!==undefined || !id){
+      const name=parse(z.string().trim().min(1,'Enter a job title.').max(200),data.name).replace(/\s+/g,' ');
+      const titles=await tx.jobTitle.findMany({select:{id:true,name:true}});
+      if(titles.some(t=>t.id!==id && t.name.trim().replace(/\s+/g,' ').toLowerCase()===name.toLowerCase()))throw new HttpError(409,'This job title already exists. Choose it from the list.');
+      data.name=name;
+    }
+    return id ? tx.jobTitle.update({where:{id},data}) : tx.jobTitle.create({data:data as Prisma.JobTitleCreateInput});
+  });
+}
 const delegateOf = (config: Resource, db: any = prisma) => db[config.delegate];
 const pick = (body: any, fields: string[]) => Object.fromEntries(fields.filter((key) => body?.[key] !== undefined).map((key) => [key, body[key]]));
 
@@ -91,6 +106,8 @@ function buildWhere(config: Resource, query: Record<string, any>, resourceName?:
     { link: { company: { name: { contains: search, mode: 'insensitive' } } } },
     { link: { agency: { name: { contains: search, mode: 'insensitive' } } } },
   ];
+  else if (search && resourceName === 'applications') where.OR = applicationSearch(search);
+  else if (search && resourceName === 'candidates') Object.assign(where, candidateSearchWhere(search, false));
   else if (search && config.search?.length)
     where.OR = config.search.map((field) => ({ [field]: { contains: search, mode: 'insensitive' } }));
   for (const key of config.filters ?? []) {
@@ -143,6 +160,10 @@ resourcesRouter.get('/:name/:id', requireAuth, guard('read'), h(async (req, res)
 }));
 
 resourcesRouter.post('/:name', requireAuth, guard('create'), h(async (req, res) => {
+  if (req.params.name === "applications" && (req.body?.status !== undefined || req.body?.closedAt !== undefined)) {
+    await A(req, "APPLICATION_STATUS_REJECTED", "application", req.params.id ? idOf(req.params.id) : null, { reason: "Used general application route." });
+    throw new HttpError(403, "Use Change status on the application page.");
+  }
   const config = resources[req.params.name]!;
   let data = coerce(pick(req.body, config.createFields ?? config.fields), config);
   if (req.params.name === 'referral-partners') {
@@ -155,7 +176,7 @@ resourcesRouter.post('/:name', requireAuth, guard('create'), h(async (req, res) 
     data = validated;
   }
   if (!Object.keys(data).length) throw new HttpError(400, 'No valid fields supplied.');
-  const row = req.params.name === 'postings' && data.demandId != null
+  const row = req.params.name === 'job-titles' ? await saveJobTitle(data) : req.params.name === 'postings' && data.demandId != null
     ? await prisma.$transaction(async (tx) => {
       if (await tx.jobPosting.count({ where: { demandId: Number(data.demandId) } }))
         throw new HttpError(400, 'A demand can have only one job posting. Create a separate demand for each job.');
@@ -167,6 +188,10 @@ resourcesRouter.post('/:name', requireAuth, guard('create'), h(async (req, res) 
 }));
 
 resourcesRouter.patch('/:name/:id', requireAuth, guard('update'), h(async (req, res) => {
+  if (req.params.name === "applications" && (req.body?.status !== undefined || req.body?.closedAt !== undefined)) {
+    await A(req, "APPLICATION_STATUS_REJECTED", "application", req.params.id ? idOf(req.params.id) : null, { reason: "Used general application route." });
+    throw new HttpError(403, "Use Change status on the application page.");
+  }
   const config = resources[req.params.name]!;
   let data = coerce(pick(req.body, config.updateFields ?? config.fields), config);
   if (!Object.keys(data).length) throw new HttpError(400, 'No valid fields supplied.');
@@ -178,7 +203,7 @@ resourcesRouter.patch('/:name/:id', requireAuth, guard('update'), h(async (req, 
     }
   }
   const postingId = idOf(req.params.id);
-  const row = req.params.name === 'postings' && (data.demandId != null || data.jobTitleId !== undefined)
+  const row = req.params.name === 'job-titles' ? await saveJobTitle(data,postingId) : req.params.name === 'postings' && (data.demandId != null || data.jobTitleId !== undefined)
     ? await prisma.$transaction(async (tx) => {
       if (data.demandId != null && await tx.jobPosting.count({ where: { demandId: Number(data.demandId), id: { not: postingId } } }))
         throw new HttpError(400, 'A demand can have only one job posting. Create a separate demand for each job.');

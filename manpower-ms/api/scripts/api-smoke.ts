@@ -54,12 +54,16 @@ async function run() {
     const headers = await login(ceoEmail, 'CEO');
     const staffHeaders = await login(staffEmail, 'STAFF');
 
-    for (const endpoint of ['/api/auth/me', '/api/resource/countries?pageSize=1', '/api/catalogue/options', '/api/finance/overview', '/api/analytics/summary', '/api/analytics/application-performance', '/api/analytics/applications?q=smoke']) {
+    for (const endpoint of ['/api/auth/me', '/api/resource/countries?pageSize=1', '/api/catalogue/options', '/api/finance/overview', '/api/analytics/summary', '/api/analytics/application-performance', '/api/analytics/search?q=smoke']) {
       const response = await fetch(`${base}${endpoint}`, { headers });
       assert.equal(response.status, 200, `CEO GET ${endpoint}`);
     }
 
     assert.equal((await fetch(`${base}/api/resource/countries?pageSize=1`, { headers: staffHeaders })).status, 200, 'STAFF ordinary resource read');
+    for (const resource of ["payment-plan-stages", "application-payment-plans", "installments", "candidate-payments", "refund-payments", "settlements", "company-expenses", "expense-categories", "partner-commissions", "audit-logs"]) {
+      const response = await fetch(base + "/api/resource/" + resource + "?pageSize=1", { headers });
+      assert.equal(response.status, 200, "Named list fields for " + resource);
+    }
     const staffSummary = await (await fetch(`${base}/api/analytics/summary`, { headers: staffHeaders })).json() as { data: Record<string, unknown> };
     assert.ok(!('expenses' in staffSummary.data), 'STAFF dashboard summary omits CEO-only expense counts');
     for (const endpoint of [
@@ -139,6 +143,13 @@ async function run() {
     const contradictoryNoPassport = await fetch(`${base}/api/intake/applications`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ candidateId: financeCandidate.id, currency: 'NPR', usedPassportId: 1, noPassport: true, preferences: [{ jobPostingId: activePosting.id }] }) });
     assert.equal(contradictoryNoPassport.status, 400, 'contradictory passport selection is rejected');
     financeFixture = { agencyId: activeAgency.id, companyId: activeCompany.id, linkId: activeLink.id, demandId: activeDemand.id, jobPostingId: activePosting.id, priceVersionId: price.id, candidateId: financeCandidate.id, applicationId: financeApplication.id };
+    const passport = await prisma.candidatePassport.findFirstOrThrow({ where: { candidateId: financeCandidate.id, isCurrent: true } });
+    const passportPath = '/applications/' + heldApplication.id + '/passport';
+    await requestInterview(passportPath, 400, staffHeaders, 'PATCH', { passportId: 2147483647 });
+    const attached = await requestInterview(passportPath, 200, staffHeaders, 'PATCH', { passportId: passport.id });
+    assert.equal(attached.data.usedPassportId, passport.id);
+    assert.equal((await prisma.application.findUniqueOrThrow({ where: { id: heldApplication.id } })).usedPassportId, passport.id);
+    await prisma.auditLog.deleteMany({ where: { entityType: 'application', entityId: String(heldApplication.id), action: 'APPLICATION_PASSPORT_CHANGED' } });
     const selected = await fetch(`${base}/api/intake/applications/${financeApplication.id}/select-posting`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ jobPostingId: activePosting.id }) });
     assert.equal(selected.status, 200, 'component-free standard price can be selected');
     async function requestInterview(path: string, status: number, auth = staffHeaders, method = 'GET', body?: object) {
@@ -172,6 +183,21 @@ async function run() {
     assert.equal(await prisma.applicationTimelineEvent.count({ where: { applicationId: { in: applicationIds },
       performedById: staff.id, eventType: 'INTERVIEW_SCHEDULED', title: batch.roundType } }), 2);
     assert.equal((await prisma.application.findUniqueOrThrow({ where: { id: heldApplication.id } })).status, 'ON_HOLD');
+
+    const closingPath = '/applications/' + financeApplication.id + '/status';
+    const completed = { status: 'CLOSED_SUCCESSFULLY', reason: 'Checking closure rules' };
+    await requestInterview(closingPath, 403, staffHeaders, 'PATCH', completed);
+    await requestInterview(closingPath, 400, headers, 'PATCH', { status: completed.status });
+    const early = await requestInterview(closingPath, 409, headers, 'PATCH', completed);
+    assert.match(early.error, /date the person left Nepal/);
+    await requestInterview(closingPath, 409, headers, 'PATCH', { ...completed, status: 'CLOSED_UNSUCCESSFULLY' });
+    const genericClose = await fetch(base + '/api/resource/applications/' + financeApplication.id, {
+      method: 'PATCH', headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify(completed),
+    });
+    assert.equal(genericClose.status, 403);
+    assert.equal((await prisma.application.findUniqueOrThrow({ where: { id: financeApplication.id } })).closedAt, null);
+    console.log('Application closure rejection checks passed.');
 
     const interviewPath = `/applications/${financeApplication.id}/interviews`;
     const start = '2026-12-04T18:15:00.000Z';
@@ -294,6 +320,16 @@ async function run() {
     const refund = (amountRefunded: number) => fetch(`${base}/api/finance/refund-payments`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ settlementId: settlement.id, amountRefunded, currency: 'NPR', receiptFileId: null }) });
     assert.equal((await refund(1500)).status, 201, 'partial refund can be recorded');
     assert.equal((await refund(600)).status, 409, 'cumulative refunds cannot exceed approved refund due');
+    const unsuccessful = { ...completed, status: 'CLOSED_UNSUCCESSFULLY' };
+    const partial = await requestInterview(closingPath, 409, headers, 'PATCH', unsuccessful);
+    assert.match(partial.error, /pay any amount still due/);
+    assert.equal((await refund(500)).status, 201, 'remaining refund can be recorded');
+    const closed = await requestInterview(closingPath, 200, headers, 'PATCH', unsuccessful);
+    assert.ok(closed.data.closedAt, 'server records the close time');
+    const audit = await prisma.auditLog.findMany({ where: { entityType: 'application', entityId: String(financeApplication.id), action: { startsWith: 'APPLICATION_STATUS_' } } });
+    assert.ok(audit.some(row => row.action === 'APPLICATION_STATUS_ATTEMPT'));
+    assert.ok(audit.some(row => row.action === 'APPLICATION_STATUS_REJECTED'));
+    assert.ok(audit.some(row => row.action === 'APPLICATION_STATUS_CHANGED'));
     const staffDetail = await (await fetch(`${base}/api/intake/applications/${financeApplication.id}`, { headers: staffHeaders })).json() as { data: Record<string, unknown> };
     assert.ok(!('settlement' in staffDetail.data), 'staff application detail omits CEO-only settlement information');
     const staffFinance = ((await (await fetch(`${base}/api/finance/application/${financeApplication.id}`, { headers: staffHeaders })).json()) as { data: Record<string, unknown> }).data;
@@ -314,6 +350,7 @@ async function run() {
       await prisma.company.delete({ where: { id: inactiveFixture.companyId } }).catch(() => undefined);
     }
     if (financeFixture) {
+      await prisma.auditLog.deleteMany({ where: { entityType: "application", entityId: String(financeFixture.applicationId), action: { startsWith: "APPLICATION_STATUS_" } } });
       const settlement = await prisma.applicationSettlement.findUnique({ where: { applicationId: financeFixture.applicationId }, select: { id: true } });
       if (settlement) {
         await prisma.refundPayment.deleteMany({ where: { settlementId: settlement.id } });

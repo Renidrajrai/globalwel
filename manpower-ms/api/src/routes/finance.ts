@@ -1,3 +1,4 @@
+import { applicationSearch } from '../lib/applicationSearch';
 import { Router } from 'express';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
@@ -5,7 +6,7 @@ import { prisma } from '../db';
 import { requireCeo, requireRole } from '../auth/middleware';
 import { HttpError } from '../lib/http';
 import { A, actorId, h, idOf, parse, serialize } from '../lib/routeKit';
-import { isRealDate, toDateOnly } from '../lib/dates';
+import { addDays,todayKathmandu,isRealDate, toDateOnly } from '../lib/dates';
 import { passportHmac, normalizePassport, looksLikePassport, decryptPassport } from '../lib/passport';
 import { candidateSearchWhere } from '../lib/candidateSearch';
 
@@ -52,7 +53,7 @@ financeRouter.post('/applications/:id/payment-plan', h(async (req, res) => {
     },
     include: { stages: { orderBy: { sequenceNumber: 'asc' } } },
   });
-  if (templates.length !== 1) throw new HttpError(409, templates.length ? 'More than one active plan matches this agreed amount. Choose one explicitly.' : 'No active payment plan matches this agreed amount.');
+  if (templates.length !== 1) throw new HttpError(409, templates.length ? 'More than one active plan matches this agreed amount. Choose one explicitly.' : 'No payment plan fits this price. Ask the CEO to set one up.');
   const stages = templates[0]!.stages;
   if (!stages.length || !sum(stages.map((stage) => stage.percentage)).eq(100))
     throw new HttpError(409, 'The matching payment plan does not total 100 percent.');
@@ -476,6 +477,28 @@ financeRouter.get('/overview', requireCeo, h(async (_req, res) => {
 }));
 
 export const analyticsRouter = Router();
+analyticsRouter.get('/attention', requireRole('CEO','STAFF'), h(async (req,res)=>{
+  const today=todayKathmandu();
+  const missing={status:'ON_HOLD',usedPassportId:null,holdReason:'No passport on file'};
+  const passport={isCurrent:true,expiryDate:{gte:toDateOnly(today),lte:toDateOnly(addDays(today,90))}};
+  const document={isCurrent:true,expiryDate:{lte:toDateOnly(addDays(today,30))}};
+  const interview={scheduledAt:{gte:new Date(today+'T00:00:00+05:45'),lt:new Date(addDays(today,1)+'T00:00:00+05:45')}};
+  const job={selectedJobPostingId:null,status:{notIn:['CLOSED_SUCCESSFULLY','CLOSED_UNSUCCESSFULLY']}};
+  const {kind,page}=parse(z.object({kind:z.enum(['missing','passport','document','interview','job']).optional(),page:z.coerce.number().int().min(1).max(100000).default(1)}),req.query);
+  if(!kind){
+    const [a,b,c,d,e]=await Promise.all([prisma.application.count({where:missing}),prisma.candidatePassport.count({where:passport}),prisma.applicationDocument.count({where:document}),prisma.applicationInterview.count({where:interview}),prisma.application.count({where:job})]);
+    res.json({data:{missing:a,passport:b,document:c,interview:d,job:e}});return;
+  }
+  const paging={skip:(page-1)*20,take:21,orderBy:{id:'asc' as const}};
+  const app={id:true,applicationCode:true,candidate:{select:{firstName:true,lastName:true}}};
+  function item(a:{id:number;applicationCode:string;candidate:{firstName:string;lastName:string}},detail=''){return {name:[a.candidate.firstName,a.candidate.lastName,a.applicationCode,detail].filter(Boolean).join(' · '),to:'/applications/'+a.id};}
+  let rows:{name:string;to:string}[];
+  if(kind==='passport')rows=(await prisma.candidatePassport.findMany({...paging,where:passport,select:{candidate:{select:{id:true,firstName:true,lastName:true,candidateCode:true}},expiryDate:true}})).map(r=>({name:[r.candidate.firstName,r.candidate.lastName,r.candidate.candidateCode,r.expiryDate.toISOString().slice(0,10)].join(' · '),to:'/candidates/'+r.candidate.id}));
+  else if(kind==='document')rows=(await prisma.applicationDocument.findMany({...paging,where:document,select:{application:{select:app},documentType:true}})).map(r=>item(r.application,r.documentType));
+  else if(kind==='interview')rows=(await prisma.applicationInterview.findMany({...paging,where:interview,select:{application:{select:app},roundType:true}})).map(r=>item(r.application,r.roundType));
+  else rows=(await prisma.application.findMany({...paging,where:kind==='job'?job:missing,select:app})).map(r=>item(r));
+  res.json({data:{rows:rows.slice(0,20),more:rows.length>20}});
+}));
 analyticsRouter.get('/summary', requireRole('CEO', 'STAFF'), h(async (_req, res) => {
   const [candidates, applications, activeApplications, activeDemands, successfulPlacements] = await Promise.all([
     prisma.candidate.count(),
@@ -494,14 +517,7 @@ analyticsRouter.get('/search', requireRole('CEO', 'STAFF'), h(async (req, res) =
   if (q.length < 2) return res.json({ data: empty });
   const contains = (value: string) => ({ contains: value, mode: 'insensitive' as const });
   const countries = await prisma.country.findMany({ select: { iso2: true } });
-  const applicationWhere: Prisma.ApplicationWhereInput[] = [
-    { applicationCode: contains(q) },
-    { candidate: { AND: q.split(' ').slice(0, 5).map((term) => ({ OR: [{ firstName: contains(term) }, { lastName: contains(term) }] })) } },
-    { selectedJobPosting: { demand: { link: { agency: { name: contains(q) } } } } },
-    { selectedJobPosting: { demand: { link: { company: { name: contains(q) } } } } },
-    { preferences: { some: { jobPosting: { demand: { link: { agency: { name: contains(q) } } } } } } },
-    { preferences: { some: { jobPosting: { demand: { link: { company: { name: contains(q) } } } } } } },
-  ];
+  const applicationWhere = applicationSearch(q);
   if (looksLikePassport(q)) {
     const hashes = countries.map(({ iso2 }) => passportHmac(normalizePassport(q), iso2));
     if (hashes.length) applicationWhere.push({ candidate: { passports: { some: { passportLookupHash: { in: hashes } } } } });

@@ -34,7 +34,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
+    const expire = () => { sessionStorage.setItem('signed-out', '1'); apply(null); };
+    window.addEventListener('session-expired', expire);
     api<Me>('/auth/me').then(apply).catch(() => apply(null));
+    return () => window.removeEventListener('session-expired', expire);
   }, []);
 
   const value: AuthValue = {

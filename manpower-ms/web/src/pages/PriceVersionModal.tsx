@@ -1,3 +1,5 @@
+import { CurrencySelect } from '../components/CurrencySelect';
+import { FormBackdrop } from '../components/FormBackdrop';
 import { useState, type JSX, type ReactNode } from 'react';
 import { Button } from '../components/Button';
 import { SkeletonRows } from '../components/ui';
@@ -14,7 +16,7 @@ const cx = {
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kathmandu', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }): JSX.Element {
-  return <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}><div role="dialog" aria-modal="true" aria-label={title} className="rise max-h-[90vh] w-full max-w-[38.4rem] overflow-y-auto rounded-2xl border border-line bg-bg p-7 sm:p-8"><div className="flex items-start justify-between gap-4"><h2 className="heading-6">{title}</h2><button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1 text-muted hover:text-fg">×</button></div>{children}</div></div>;
+  return <FormBackdrop className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" onClose={onClose}><div role="dialog" aria-modal="true" aria-label={title} className="rise max-h-[90vh] w-full max-w-[38.4rem] overflow-y-auto rounded-2xl border border-line bg-bg p-7 sm:p-8"><div className="flex items-start justify-between gap-4"><h2 className="heading-6">{title}</h2><button type="button" onClick={onClose} aria-label="Close" className="rounded-lg p-1 text-muted hover:text-fg">×</button></div>{children}</div></FormBackdrop>;
 }
 
 export function PriceVersionModal({ postingId: initialPostingId, onClose }: { postingId?: string; onClose: (saved?: boolean) => void }): JSX.Element {
@@ -58,13 +60,13 @@ export function PriceVersionModal({ postingId: initialPostingId, onClose }: { po
     }
   }
 
-  return <Modal title="Add price version" onClose={() => onClose(false)}>
+  return <Modal title="Add price" onClose={() => onClose(false)}>
     {error && <p role="alert" className="body-6 mt-2 text-danger">{error}</p>}
     <div className="mt-4 flex flex-col gap-4">
-      {!initialPostingId && <div className="flex flex-col gap-1"><label htmlFor="pv-posting" className="title-4">Posting *</label>{postings.loading ? <SkeletonRows rows={1} /> : <select id="pv-posting" className={cx.input} value={postingId} onChange={(e) => choosePosting(e.target.value)}><option value="">Select an available posting</option>{(postings.data ?? []).map((posting) => <option key={posting.id} value={posting.id}>{posting.label} · {posting.vacancies} vacancies</option>)}</select>}{postings.error && <p role="alert" className="caption-5 text-danger">{postings.error}</p>}{fields.postingId && <p className="caption-5 text-danger">{fields.postingId}</p>}</div>}
+      {!initialPostingId && <div className="flex flex-col gap-1"><label htmlFor="pv-posting" className="title-4">Job *</label>{postings.loading ? <SkeletonRows rows={1} /> : <select id="pv-posting" className={cx.input} value={postingId} onChange={(e) => choosePosting(e.target.value)}><option value="">Select an available job</option>{(postings.data ?? []).map((posting) => <option key={posting.id} value={posting.id}>{posting.label} · {posting.vacancies} vacancies</option>)}</select>}{postings.error && <p role="alert" className="caption-5 text-danger">{postings.error}</p>}{fields.postingId && <p className="caption-5 text-danger">{fields.postingId}</p>}</div>}
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="flex flex-col gap-1"><label htmlFor="pv-standard" className="title-4">Standard amount *</label><input id="pv-standard" type="number" min="0" className={cx.input} value={standardAmount} onChange={(e) => setStandardAmount(e.target.value)} />{fields.standardAmount && <p className="caption-5 text-danger">{fields.standardAmount}</p>}</div>
-        <div className="flex flex-col gap-1"><label htmlFor="pv-currency" className="title-4">Currency *</label><input id="pv-currency" className={cx.input} value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />{fields.currency && <p className="caption-5 text-danger">{fields.currency}</p>}</div>
+        <div className="flex flex-col gap-1"><label htmlFor="pv-standard" className="title-4">Total price *</label><input id="pv-standard" type="number" min="0" className={cx.input} value={standardAmount} onChange={(e) => setStandardAmount(e.target.value)} />{fields.standardAmount && <p className="caption-5 text-danger">{fields.standardAmount}</p>}</div>
+        <div className="flex flex-col gap-1"><label htmlFor="pv-currency" className="title-4">Currency *</label><CurrencySelect id="pv-currency" className={cx.input} value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />{fields.currency && <p className="caption-5 text-danger">{fields.currency}</p>}</div>
         <div className="flex flex-col gap-1"><label htmlFor="pv-from" className="title-4">Effective from *</label><input id="pv-from" type="date" className={cx.input} value={from} onChange={(e) => setFrom(e.target.value)} />{fields.effectiveFrom && <p className="caption-5 text-danger">{fields.effectiveFrom}</p>}</div>
         <div className="flex flex-col gap-1"><label htmlFor="pv-to" className="title-4">Effective to</label><input id="pv-to" type="date" className={cx.input} value={to} onChange={(e) => setTo(e.target.value)} />{fields.effectiveTo && <p className="caption-5 text-danger">{fields.effectiveTo}</p>}</div>
       </div>

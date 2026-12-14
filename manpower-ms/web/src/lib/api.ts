@@ -18,6 +18,7 @@ export class ApiError extends Error {
 }
 
 async function errorFrom(response: Response): Promise<ApiError> {
+  if (response.status === 401 && csrf && location.pathname !== '/login') window.dispatchEvent(new Event('session-expired'));
   const data = await response.json().catch(() => null);
   return new ApiError(response.status, data?.error ?? 'Something went wrong. Try again.', data?.fields, data?.requestId);
 }

@@ -283,30 +283,107 @@ intakeRouter.post('/applications/:id/select-posting', h(async (req, res) => {
   res.json({ data: { ok: true } });
 }));
 
+intakeRouter.patch('/applications/:id/passport', h(async (req, res) => {
+  const { passportId } = parse(z.object({ passportId: int }), req.body);
+  const applicationId = idOf(req.params.id);
+  await prisma.$transaction(async tx => {
+    const application = await tx.application.findUnique({
+      where: { id: applicationId },
+      select: { candidateId: true, usedPassportId: true, closedAt: true, status: true },
+    });
+    if (!application) throw new HttpError(404, 'Application not found. Return to Applications and search again.');
+    if (application.closedAt || ['CLOSED_SUCCESSFULLY', 'CLOSED_UNSUCCESSFULLY'].includes(application.status)) {
+      throw new HttpError(409, 'This application is closed. Open the applicant record to view their passports.');
+    }
+    const passport = await tx.candidatePassport.findFirst({
+      where: { id: passportId, candidateId: application.candidateId },
+      select: { id: true },
+    });
+    if (!passport) throw new HttpError(400, 'Choose a passport from this applicant’s record.');
+    if (application.usedPassportId === passport.id) return;
+    await tx.application.update({ where: { id: applicationId }, data: { usedPassportId: passport.id } });
+    await tx.auditLog.create({ data: {
+      userId: actorId(req), action: 'APPLICATION_PASSPORT_CHANGED', entityType: 'application',
+      entityId: String(applicationId), beforeData: { passportId: application.usedPassportId },
+      afterData: { passportId: passport.id },
+    } });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  res.json({ data: { usedPassportId: passportId } });
+}));
+
 intakeRouter.patch('/applications/:id/status', h(async (req, res) => {
-  const body = parse(z.object({
-    status: z.string().trim().min(2).max(50),
+  const applicationId = idOf(req.params.id);
+  const parsed = z.object({
+    status: z.enum(['ACTIVE', 'ON_HOLD', 'STOPPED_PENDING_SETTLEMENT', 'CLOSED_SUCCESSFULLY', 'CLOSED_UNSUCCESSFULLY']),
     reason: z.string().trim().min(3).max(1000),
     holdReason: z.string().trim().max(1000).nullish(),
-    closedAt: z.preprocess((value) => value || null, timestamp.nullable()),
-  }), req.body);
-  const applicationId = idOf(req.params.id);
-  const application = await prisma.application.findUnique({ where: { id: applicationId } });
-  if (!application) throw new HttpError(404, 'Application not found.');
-  const row = await prisma.$transaction(async (tx) => {
-    const updated = await tx.application.update({ where: { id: applicationId }, data: {
-      status: body.status,
-      holdReason: body.status === 'ON_HOLD' ? body.holdReason ?? body.reason : null,
-      closedAt: body.closedAt ? new Date(body.closedAt) : null,
-    } });
-    await tx.applicationTimelineEvent.create({ data: {
-      applicationId, performedById: actorId(req), eventType: 'STATUS_CHANGED', title: 'Status changed',
-      description: body.reason, fromStatus: application.status, toStatus: body.status,
-    } });
-    return updated;
-  });
-  await A(req, 'APPLICATION_STATUS_CHANGED', 'application', applicationId, { status: body.status });
-  res.json({ data: serialize(row) });
+    unpaidApproval: z.string().trim().max(1000).optional(),
+    noRefundReason: z.string().trim().max(1000).optional(),
+  }).safeParse(req.body);
+  const status = parsed.success ? parsed.data.status : null;
+  await A(req, 'APPLICATION_STATUS_ATTEMPT', 'application', applicationId, { status });
+
+  try {
+    if (!parsed.success) throw new HttpError(400, 'Choose a status and give a reason of at least three characters.');
+    const body = parsed.data;
+    const closing = body.status === 'CLOSED_SUCCESSFULLY' || body.status === 'CLOSED_UNSUCCESSFULLY';
+    if (closing && req.auth!.user.role !== 'CEO') throw new HttpError(403, 'Only the CEO can close an application. Ask the CEO to review it.');
+    const row = await prisma.$transaction(async (tx) => {
+      const application = await tx.application.findUnique({
+        where: { id: applicationId },
+        include: {
+          deployment: true,
+          paymentPlan: { include: { installments: { include: { allocations: true } } } },
+          settlement: { include: { refunds: true } },
+          payments: { select: { id: true }, take: 1 },
+        },
+      });
+      if (!application) throw new HttpError(404, 'Application not found. Return to Applications and search again.');
+      if (application.closedAt || application.status === 'CLOSED_SUCCESSFULLY' || application.status === 'CLOSED_UNSUCCESSFULLY') {
+        throw new HttpError(409, 'This application is closed. Open its activity record to see why.');
+      }
+      if (closing) {
+        const missing: string[] = [];
+        const settlement = application.settlement;
+        const refunded = (settlement?.refunds ?? []).reduce((total, item) => total.plus(item.amountRefunded), new Prisma.Decimal(0));
+        if (settlement && (settlement.status !== 'APPROVED' || refunded.lt(settlement.refundDue))) {
+          missing.push('Approve the refund calculation and pay any amount still due.');
+        }
+        if (body.status === 'CLOSED_SUCCESSFULLY') {
+          if (!application.deployment?.departedNepalAt) missing.push('Add the date the person left Nepal.');
+          const unpaid = application.paymentPlan?.installments.some(part =>
+            part.allocations.reduce((total, item) => total.plus(item.amount), new Prisma.Decimal(0)).lt(part.amountDue));
+          if (unpaid && !body.unpaidApproval) missing.push('Record the unpaid amount or enter why the CEO approves closing without it.');
+        } else if (!settlement) {
+          if (application.payments.length) missing.push('Calculate and approve the refund first.');
+          else if (!body.noRefundReason) missing.push('Enter why no refund is due, or approve a refund calculation.');
+        }
+        if (missing.length) throw new HttpError(409, 'Cannot close yet. ' + missing.join(' '));
+      }
+      const updated = await tx.application.update({ where: { id: applicationId }, data: {
+        status: body.status,
+        holdReason: body.status === 'ON_HOLD' ? body.holdReason || body.reason : null,
+        closedAt: closing ? new Date() : null,
+      } });
+      const detail = { status: body.status, reason: body.reason, ...(closing && body.status === 'CLOSED_SUCCESSFULLY' && body.unpaidApproval ? { unpaidApproval: body.unpaidApproval } : {}), ...(body.status === 'CLOSED_UNSUCCESSFULLY' && body.noRefundReason ? { noRefundReason: body.noRefundReason } : {}) };
+      await tx.applicationTimelineEvent.create({ data: {
+        applicationId, performedById: actorId(req), eventType: 'STATUS_CHANGED', title: 'Status changed',
+        description: body.reason, fromStatus: application.status, toStatus: body.status,
+      } });
+      await tx.auditLog.create({ data: {
+        userId: actorId(req), action: 'APPLICATION_STATUS_CHANGED', entityType: 'application',
+        entityId: String(applicationId), afterData: detail,
+      } });
+      return updated;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    res.json({ data: serialize(row) });
+  } catch (error) {
+    await A(req, 'APPLICATION_STATUS_REJECTED', 'application', applicationId, { status, reason: error instanceof HttpError ? error.message : 'Status update failed.' });
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+      throw new HttpError(409, 'This application changed while you were saving. Reload the page and try again.');
+    }
+    throw error;
+  }
 }));
 
 const documentBody = z.object({

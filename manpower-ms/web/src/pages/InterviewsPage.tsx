@@ -1,3 +1,5 @@
+import { statusLabel } from '../lib/labels';
+import { FormBackdrop } from '../components/FormBackdrop';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useAuth } from '../auth/AuthContext';
@@ -66,8 +68,14 @@ function candidateName(candidate?: ApplicantOption['candidate'] | null) {
   return [candidate?.firstName, candidate?.lastName].filter(Boolean).join(' ') || candidate?.candidateCode || 'Applicant';
 }
 
+function nepalDateKey(date: Date) {
+  const parts = nepalDate.formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
 function currentCalendarDate() {
-  return new Date(nepalDate.format(new Date()) + 'T00:00:00Z');
+  return new Date(nepalDateKey(new Date()) + 'T00:00:00Z');
 }
 
 function dateKey(date: Date) {
@@ -173,7 +181,7 @@ export default function InterviewsPage() {
   const [editing, setEditing] = useState<Interview | null>(null);
 
   const days = useMemo(() => calendarDays(month), [month]);
-  const today = nepalDate.format(new Date());
+  const today = nepalDateKey(new Date());
   const from = dateKey(days[0]);
   const lastDay = new Date(days[41]);
   lastDay.setUTCDate(lastDay.getUTCDate() + 1);
@@ -218,7 +226,7 @@ export default function InterviewsPage() {
     const grouped: Record<string, Interview[]> = {};
     for (const interview of interviews) {
       if (!interview.scheduledAt) continue;
-      const key = nepalDate.format(new Date(interview.scheduledAt));
+      const key = nepalDateKey(new Date(interview.scheduledAt));
       grouped[key] ??= [];
       grouped[key].push(interview);
     }
@@ -245,6 +253,11 @@ export default function InterviewsPage() {
     if (day.getUTCMonth() !== month.getUTCMonth() || day.getUTCFullYear() !== month.getUTCFullYear()) {
       setMonth(new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), 1)));
     }
+  }
+
+  function selectToday() {
+    const day = currentCalendarDate();
+    selectCalendarDate(dateKey(day), day);
   }
 
   function applySearch(event: FormEvent) {
@@ -337,7 +350,7 @@ export default function InterviewsPage() {
 
             <div className="mt-3 flex items-center justify-between gap-2">
               <span className="caption-5 text-muted">Select a date to filter the list</span>
-              <Button type="button" size="sm" variant="ghost" onClick={() => { setMonth(currentCalendarDate()); setSelectedDate(null); }}>Today</Button>
+              <Button type="button" size="sm" variant="ghost" onClick={selectToday}>Today</Button>
             </div>
           </div>
         </section>
@@ -390,7 +403,7 @@ export default function InterviewsPage() {
           ) : (
             <div className="max-h-[620px] divide-y divide-line overflow-y-auto">
               {visibleInterviews.map((interview) => {
-                const scheduledDate = interview.scheduledAt ? nepalDate.format(new Date(interview.scheduledAt)) : '';
+                const scheduledDate = interview.scheduledAt ? nepalDateKey(new Date(interview.scheduledAt)) : '';
                 return (
                   <button
                     key={interview.id}
@@ -439,7 +452,7 @@ export function ScheduleInterviewsPage() {
   const [params] = useSearchParams();
   const { can } = useAuth();
   const allowed = can('CEO', 'STAFF');
-  const date = params.get('date') || nepalDate.format(new Date());
+  const date = params.get('date') || nepalDateKey(new Date());
   const onClose = () => navigate('/interviews');
   const [demands, setDemands] = useState<DemandOption[]>([]);
   const [demand, setDemand] = useState<DemandOption | null>(null);
@@ -573,27 +586,44 @@ export function ScheduleInterviewsPage() {
   return (
     <div>
       <section className="rounded-xl border border-line bg-bg">
-        <PageHeader title="Schedule interviews" hint="Choose a Demand and select the applications to schedule." />
+        <PageHeader
+          title="Schedule interviews"
+          hint="Choose a job order and select the applications to schedule."
+          actions={<Button type="button" variant="secondary" disabled={busy} onClick={onClose}>Back to Interviews</Button>}
+        />
         <form onSubmit={submit}>
           <fieldset disabled={busy} className="space-y-4 px-5 py-4">
-            {demand ? <div><strong>{demand.demandReference}</strong> · {demand.link.company.name} · {demand.link.agency.name} · {demand.jobPostings.map(p => p.jobTitle?.name).join(', ')}
-              <Button type="button" variant="secondary" onClick={() => changeDemand(null)}>Change Demand</Button></div> :
-              <div><label>Search Demands<input className={inputClass} value={search} maxLength={200} onChange={e => { setSearch(e.target.value); setPage(1); }} /></label>
-                {postingsLoading ? <p>Loading Demands…</p> : postingsError ? <p role="alert">{postingsError}</p> : !demands.length ? <p>No matching Demands.</p> :
-                  demands.map(d => <button type="button" className="block w-full border-b border-line p-2 text-left" key={d.id} onClick={() => changeDemand(d)}>
-                    {d.demandReference} {d.externalReference} · {d.link.company.name} · {d.link.agency.name} · {d.jobPostings.map(p => p.jobTitle?.name).join(', ')}
-                  </button>)}
-                {!postingsLoading && !postingsError && total > 50 && <div>
-                  <Button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button>
-                  <span> Page {page} of {Math.ceil(total / 50)} </span>
-                  <Button type="button" disabled={page * 50 >= total} onClick={() => setPage(page + 1)}>Next</Button>
-                </div>}</div>}
+            <div>
+              {!demand && <label>Search job orders<input className={inputClass} value={search} maxLength={200} onChange={e => { setSearch(e.target.value); setPage(1); }} /></label>}
+              {postingsLoading ? <p>Loading job orders…</p> : postingsError ? <p role="alert">{postingsError}</p> : !demands.length ? <p>No matching job orders.</p> :
+                demands.map(d => {
+                  const selected = demand?.id === d.id;
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      aria-pressed={selected}
+                      className={`block w-full border-b border-line p-2 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none ${selected ? 'bg-soft-matcha font-semibold' : 'hover:bg-soft-matcha/60'}`}
+                      onClick={() => { if (!selected) changeDemand(d); }}
+                    >
+                      {d.demandReference} {d.externalReference} · {d.link.company.name} · {d.link.agency.name} · {d.jobPostings.map(p => p.jobTitle?.name).join(', ')}
+                    </button>
+                  );
+                })}
+              {demand ? (
+                <Button type="button" variant="secondary" className="mt-2" onClick={() => changeDemand(null)}>Change job order</Button>
+              ) : !postingsLoading && !postingsError && total > 50 && <div>
+                <Button type="button" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button>
+                <span> Page {page} of {Math.ceil(total / 50)} </span>
+                <Button type="button" disabled={page * 50 >= total} onClick={() => setPage(page + 1)}>Next</Button>
+              </div>}
+            </div>
             {demand && !jobPostingId && <p role="status">{applicantsError || 'Loading job posting…'}</p>}
             {jobPostingId && (
               <section className="overflow-hidden rounded-xl border border-line">
                 <div className="flex flex-col gap-3 border-b border-line bg-surface p-3 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <p className="title-4">Applicants for this posting</p>
+                    <p className="title-4">Applicants for this job</p>
                     <p className="caption-5 mt-0.5 text-muted">
                       {applicantsLoading ? 'Loading applicants…' : `${applicants.length} applicant${applicants.length === 1 ? '' : 's'} available · ${selectedIds.length} selected`}
                     </p>
@@ -636,7 +666,7 @@ export function ScheduleInterviewsPage() {
                           <span className="min-w-0 flex-1">
                             <span className="body-5 block truncate font-medium text-fg">{candidateName(item.candidate)}</span>
                             <span className="caption-5 mt-0.5 block truncate text-muted">
-                              {item.candidate.candidateCode} · {item.hasPassport ? 'Passport on file' : 'No passport on file'} · {item.applicationCode} · {item.candidate.phone || 'No phone recorded'} · {item.status}
+                              {item.candidate.candidateCode} · {item.hasPassport ? 'Passport on file' : 'No passport on file'} · {item.applicationCode} · {item.candidate.phone || 'No phone recorded'} · {statusLabel(item.status)}
                             </span>
                           </span>
                           {item.previousInterviewCount > 0 && (
@@ -695,6 +725,7 @@ export function ScheduleInterviewsPage() {
 }
 
 function UpdateInterviewDialog({ interview, onClose, onSaved }: { interview: Interview; onClose: () => void; onSaved: () => void }) {
+  const navigate = useNavigate();
   const [scheduledAt, setScheduledAt] = useState(dateTimeInput(interview.scheduledAt));
   const [outcome, setOutcome] = useState(outcomeOf(interview));
   const [notes, setNotes] = useState(interview.notes ?? '');
@@ -725,8 +756,8 @@ function UpdateInterviewDialog({ interview, onClose, onSaved }: { interview: Int
   }
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/40 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-      <section role="dialog" aria-modal="true" aria-labelledby="update-title" className="rise my-auto w-full max-w-lg rounded-2xl border border-line bg-bg p-5 shadow-xl sm:p-6">
+    <FormBackdrop className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/40 p-4" onClose={onClose} busy={busy}>
+      <section role="dialog" aria-modal="true" aria-labelledby="update-title" className="rise my-auto w-full min-w-0 max-w-xl rounded-2xl border border-line bg-bg p-5 shadow-xl sm:p-6">
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0">
             <p className="caption-4 font-semibold uppercase tracking-wide text-primary">Interview details</p>
@@ -755,12 +786,13 @@ function UpdateInterviewDialog({ interview, onClose, onSaved }: { interview: Int
             <textarea rows={3} maxLength={1000} value={notes} onChange={(event) => setNotes(event.target.value)} className={inputClass + ' resize-y'} />
           </label>
           {error && <p role="alert" className="body-6 text-danger">{error}</p>}
-          <div className="flex justify-end gap-2 border-t border-line pt-4">
+          <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-4">
             <Button type="button" variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
+            <Button type="button" variant="secondary" disabled={busy} onClick={() => navigate(`/applications/${interview.applicationId}`)}>View Application</Button>
             <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</Button>
           </div>
         </form>
       </section>
-    </div>
+    </FormBackdrop>
   );
 }

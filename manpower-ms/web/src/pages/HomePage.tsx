@@ -1,5 +1,6 @@
+import { statusLabel } from '../lib/labels';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useNavigate,useParams,useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ErrorState, SkeletonRows } from '../components/ui';
 import { MODULES } from '../lib/modules';
@@ -21,13 +22,27 @@ type SearchGroup = { label: string; items: { key: string; title: string; detail:
 function searchGroups(data: SearchResult | null): SearchGroup[] {
   if (!data) return [];
   return [
-    { label: 'Applications', items: data.applications.map((a) => ({ key: `app-${a.id}`, title: `${a.candidateName} · ${a.applicationCode}`, detail: [a.passportNumber ? `Passport ${a.passportNumber}` : null, a.agencyName, a.companyName, a.status.replaceAll('_', ' ')].filter(Boolean).join(' · '), to: `/applications/${a.id}` })) },
-    { label: 'Candidates', items: data.candidates.map((c) => ({ key: `cand-${c.id}`, title: c.name, detail: `${c.candidateCode} · ${c.phone}`, to: `/candidates/${c.id}` })) },
-    { label: 'Demands', items: data.demands.map((d) => ({ key: `dem-${d.id}`, title: d.demandReference, detail: `${d.agencyName} · ${d.companyName}`, to: `/demands/${d.id}` })) },
+    { label: 'Applications', items: data.applications.map((a) => ({ key: `app-${a.id}`, title: `${a.candidateName} · ${a.applicationCode}`, detail: [a.passportNumber ? `Passport ${a.passportNumber}` : null, a.agencyName, a.companyName, statusLabel(a.status)].filter(Boolean).join(' · '), to: `/applications/${a.id}` })) },
+    { label: 'Applicants', items: data.candidates.map((c) => ({ key: `cand-${c.id}`, title: c.name, detail: `${c.candidateCode} · ${c.phone}`, to: `/candidates/${c.id}` })) },
+    { label: 'Job orders', items: data.demands.map((d) => ({ key: `dem-${d.id}`, title: d.demandReference, detail: `${d.agencyName} · ${d.companyName}`, to: `/demands/${d.id}` })) },
     { label: 'Companies', items: data.companies.map((c) => ({ key: `co-${c.id}`, title: c.name, detail: c.contactName ?? '', to: `/companies/${c.id}` })) },
     { label: 'Agencies', items: data.agencies.map((a) => ({ key: `ag-${a.id}`, title: a.name, detail: a.contactName ?? '', to: `/agencies/${a.id}` })) },
     { label: 'Users', items: data.users.map((u) => ({ key: `usr-${u.id}`, title: u.fullName, detail: u.email, to: '/users' })) },
   ].filter((group) => group.items.length > 0);
+}
+
+const attentionLabels={missing:'Applications waiting for a passport',passport:'Passports ending within 90 days',document:'Documents ending soon or expired',interview:'Interviews today',job:'Applications waiting for a final job'};
+type AttentionKind=keyof typeof attentionLabels;
+function AttentionBox(){
+  const result=useJson<Record<AttentionKind,number>>('/analytics/attention');
+  return <section className="mt-5 rounded-xl border border-line p-4"><h2 className="title-3">Needs your attention</h2>{result.error?<ErrorState message="Could not load reminders. Try again." retry={result.reload}/>:!result.data?<SkeletonRows rows={2}/>:Object.values(result.data).every(n=>n===0)?<p>Nothing needs attention today</p>:Object.entries(attentionLabels).map(([key,label])=><Link key={key} className="block py-1 text-primary underline" to={'/attention/'+key}>{label}: {result.data?.[key as AttentionKind]}</Link>)}</section>;
+}
+export function AttentionPage(){
+  const {kind}=useParams();
+  const [params,setParams]=useSearchParams();
+  const page=Math.max(1,Number(params.get('page'))||1);
+  const result=useJson<{rows:{name:string;to:string}[];more:boolean}>('/analytics/attention?kind='+encodeURIComponent(kind||'')+'&page='+page);
+  return <section><Link to="/">Back to Home</Link><h1 className="heading-5">{attentionLabels[kind as AttentionKind]}</h1>{result.error?<ErrorState message="Could not load these records. Try again." retry={result.reload}/>:!result.data?<SkeletonRows rows={2}/>:<>{!result.data.rows.length && <p>No records found.</p>}{result.data.rows.map((r,i)=><Link key={i} className="block py-2 text-primary underline" to={r.to}>{r.name}</Link>)}<nav className="flex gap-4"><button disabled={page===1} onClick={()=>setParams({page:String(page-1)})}>Previous</button><span>Page {page}</span><button disabled={!result.data.more} onClick={()=>setParams({page:String(page+1)})}>Next</button></nav></>}</section>;
 }
 
 export default function HomePage() {
@@ -56,14 +71,14 @@ export default function HomePage() {
     <header className="rise max-w-2xl">
       <h1 className="heading-5">Welcome, {me?.user.fullName}</h1>
       <p className="body-6 mt-2 text-muted">Business activity and quick actions · {new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(new Date())}</p>
-      <div className="mt-4 flex flex-wrap gap-2"><Link to="/intake" className="button-link-primary">Register applicant</Link><Link to="/applications" className="button-link-secondary">Track applications</Link><Link to="/demands" className="button-link-secondary">Review demands</Link>{isCeo && <Link to="/users" className="button-link-secondary">Manage users</Link>}</div>
-    </header>
+      <div className="mt-4 flex flex-wrap gap-2"><Link to="/intake" className="button-link-primary">Register applicant</Link><Link to="/applications" className="button-link-secondary">Track applications</Link><Link to="/demands" className="button-link-secondary">Review job orders</Link>{isCeo && <Link to="/users" className="button-link-secondary">Manage users</Link>}</div>
+    </header><AttentionBox/>
 
     <section className="relative mt-7 max-w-4xl" aria-label="Workspace search">
-      <label htmlFor="dashboard-search" className="sr-only">Search applications, candidates, passport numbers, agencies, companies, demands and users</label>
+      <label htmlFor="dashboard-search" className="sr-only">Search applications, applicants, passport numbers, agencies, companies, job orders and users</label>
       <div className="flex items-center gap-3 rounded-xl border border-line bg-bg px-4 shadow-sm focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-fg">
         <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 shrink-0 text-muted" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>
-        <input id="dashboard-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search applications, candidates, passports, agencies, companies, demands or users..." className="body-3 min-w-0 flex-1 bg-transparent py-4 outline-none placeholder:text-muted" aria-controls="dashboard-search-results" aria-expanded={showResults} />
+        <input id="dashboard-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search applications, applicants, passports, agencies, companies, job orders or users..." className="body-3 min-w-0 flex-1 bg-transparent py-4 outline-none placeholder:text-muted" aria-controls="dashboard-search-results" aria-expanded={showResults} />
       </div>
       {showResults && <div id="dashboard-search-results" role="region" aria-label="Search results" className="absolute inset-x-0 top-full z-20 mt-2 max-h-[min(28rem,70vh)] overflow-y-auto rounded-xl border border-line bg-bg shadow-xl">
         {search.loading ? <p className="body-6 p-4 text-muted" role="status">Searching the workspace…</p> : search.error ? <div className="p-4"><p role="alert" className="body-6 text-danger">{search.error}</p></div> : !hasResults ? <p className="body-6 p-4 text-muted">Nothing matches this search.</p> : groups.map((group) => <div key={group.label} className="border-b border-line last:border-0"><p className="caption-5 px-4 pt-3 font-medium uppercase tracking-wide text-muted">{group.label}</p><ul>{group.items.map((item) => <li key={item.key}><button type="button" onClick={() => navigate(item.to)} className="w-full px-4 py-3 text-left hover:bg-surface focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-fg"><span className="title-4 block">{item.title}</span>{item.detail && <span className="caption-5 mt-1 block text-muted">{item.detail}</span>}</button></li>)}</ul></div>)}
@@ -73,7 +88,7 @@ export default function HomePage() {
     <section className="mt-8 max-w-4xl" aria-labelledby="metrics-heading">
       <h2 id="metrics-heading" className="title-2">At a glance</h2>
       {summary.loading ? <div className="mt-4"><SkeletonRows rows={3} /></div> : summary.error ? <div className="mt-4"><ErrorState message={summary.error} retry={summary.reload} /></div> : <dl className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Metric label="Applicants" value={summary.data?.candidates} to="/candidates"/><Metric label="Applications" value={summary.data?.applications} to="/applications"/><Metric label="Active applications" value={summary.data?.activeApplications} to="/applications"/><Metric label="Active demands" value={summary.data?.activeDemands} to="/demands"/><Metric label="Placement rate" value={summary.data?.applications ? `${Math.round(summary.data.successfulPlacements / summary.data.applications * 100)}%` : '—'} to="/applications" hint="Applications with a recorded company join date divided by all applications."/>{isCeo && <Metric label="Expense records" value={summary.data?.expenses} to="/finance"/>}
+        <Metric label="Applicants" value={summary.data?.candidates} to="/candidates"/><Metric label="Applications" value={summary.data?.applications} to="/applications"/><Metric label="Active applications" value={summary.data?.activeApplications} to="/applications"/><Metric label="Active job orders" value={summary.data?.activeDemands} to="/demands"/><Metric label="Placement rate" value={summary.data?.applications ? `${Math.round(summary.data.successfulPlacements / summary.data.applications * 100)}%` : '—'} to="/applications" hint="Applications with a recorded company join date divided by all applications."/>{isCeo && <Metric label="Expense records" value={summary.data?.expenses} to="/finance"/>}
       </dl>}
     </section>
 
@@ -103,5 +118,5 @@ function TrendChart({ points }: { points: Performance['trend'] }) {
 
 function StatusBars({ rows }: { rows: Performance['statuses'] }) {
   const total = rows.reduce((sum, row) => sum + row.count, 0);
-  return <ul className="mt-4 space-y-4">{rows.map((row) => <li key={row.status}><div className="mb-1 flex justify-between gap-3 body-6"><span className="truncate">{row.status.replaceAll('_',' ')}</span><span className="tabular-nums text-muted">{row.count} · {total ? Math.round(row.count/total*100) : 0}%</span></div><div className="h-2 overflow-hidden rounded-full bg-surface"><div className="h-full rounded-full bg-primary" style={{width:`${total ? row.count/total*100 : 0}%`}}/></div></li>)}</ul>;
+  return <ul className="mt-4 space-y-4">{rows.map((row) => <li key={row.status}><div className="mb-1 flex justify-between gap-3 body-6"><span className="truncate">{statusLabel(row.status)}</span><span className="tabular-nums text-muted">{row.count} · {total ? Math.round(row.count/total*100) : 0}%</span></div><div className="h-2 overflow-hidden rounded-full bg-surface"><div className="h-full rounded-full bg-primary" style={{width:`${total ? row.count/total*100 : 0}%`}}/></div></li>)}</ul>;
 }

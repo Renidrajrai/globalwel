@@ -30,6 +30,7 @@ export default function LoginPage() {
     setBusy(true);
     try {
       await login(email.trim(), password);
+      sessionStorage.removeItem('signed-out');
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not reach the server. Check your connection and try again.');
     } finally {
@@ -44,6 +45,7 @@ export default function LoginPage() {
         <h1 className="heading-5 mt-2">Sign in</h1>
         <p className="body-6 mt-2 text-muted">Recruitment and manpower management.</p>
 
+        {sessionStorage.getItem('signed-out') && <p role="status">You were signed out. Please sign in again.</p>}
         <form onSubmit={onSubmit} noValidate className="mt-6 flex flex-col gap-4 rounded-2xl border border-line p-6">
           <Field
             id="email" label="Email" type="email" autoComplete="username" inputMode="email"
