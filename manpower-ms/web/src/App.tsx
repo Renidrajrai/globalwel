@@ -1,4 +1,4 @@
-import { Link, Navigate, Route, Routes } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { RequireAuth, RequireRole } from './auth/RequireAuth';
 import { AppShell } from './components/AppShell';
 import HomePage, { AttentionPage } from './pages/HomePage';
@@ -14,6 +14,12 @@ import { AgenciesPage, CompaniesPage } from './pages/BusinessPages';
 import { JobTitlesPage, DemandDetailPage, DemandsPage } from './pages/DemandPages';
 import RegisterApplicantPage from './pages/applicants/RegisterApplicantPage';
 import InterviewsPage, { ScheduleInterviewsPage } from './pages/InterviewsPage';
+
+function ApplicantRedirect() {
+  const { id } = useParams();
+  const { search, hash } = useLocation();
+  return <Navigate replace to={'/candidates/' + encodeURIComponent(id ?? '') + search + hash} />;
+}
 
 function NotFound() {
   return (
@@ -36,6 +42,7 @@ export default function App() {
           <Route index element={<HomePage />} /><Route path="attention/:kind" element={<AttentionPage/>}/>
           <Route path="candidates" element={<CandidatesPage />} />
           <Route path="candidates/:id" element={<CandidateDetailPage />} />
+          <Route path="applicants/:id" element={<ApplicantRedirect />} />
           <Route path="applicants" element={<Navigate to="/candidates" replace />} />
           <Route path="applications" element={<ApplicationsPage />} />
           <Route path="interviews/schedule" element={<ScheduleInterviewsPage />} />

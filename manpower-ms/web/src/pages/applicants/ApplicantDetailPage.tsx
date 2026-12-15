@@ -62,7 +62,7 @@ export function CandidateDetailPage(): JSX.Element {
                   { header: 'Source', cell: (row: any) => row.sourceType },
                   { header: 'Job', cell: (row: any) => row.selectedJobPosting?.jobTitle?.name || 'Not selected' },
                   { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
-                  { header: 'Agreed', cell: (row: any) => <Money amount={row.agreedTotalSnapshot} currency={row.currency} /> },
+                  { header: 'Agreed', cell: (row: any) => (row.selectedJobPostingId && row.agreedBaseAmount != null ? <Money amount={row.agreedTotalSnapshot} currency={row.currency} /> : <span className="text-muted">Not priced yet</span>) },
                 ],
                 rowTo: (row: any) => `/applications/${row.id}`,
                 empty: { title: 'No applications for this applicant.' },

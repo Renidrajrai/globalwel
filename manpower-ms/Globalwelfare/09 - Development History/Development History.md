@@ -33,3 +33,5 @@ GW-REV-003 - Added a shared helper for staff-facing status and source names. Use
 GW-REV-006 - Added Nepal date and time pickers with a Now button. The owner confirmed that blank receipt, refund and agent payment times use the current time. These fields use their existing database defaults. Missing travel dates remain blank.
 GW-REV-013 - The owner confirmed one job and one total price per job order. The form asks for the agency and company first, shows why saving is unavailable, and opens the new order after saving.
 GW-REV-015 - The Next step checklist links to the existing workflows. Staff can choose a passport for an existing application. The server checks that the passport belongs to the applicant and records the change. Staff use More actions to change application status separately.
+
+**2026-12-14 · GW-REV-017.** Repaired applicant navigation and refined Home reminders, registration, document progress, travel and payment screens. WP7 remains paused because the development database already has multiple open applications for one applicant. The task note records the checks and remaining acceptance work.

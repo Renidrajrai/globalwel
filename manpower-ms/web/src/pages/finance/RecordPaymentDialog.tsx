@@ -7,9 +7,38 @@ import { controlClass, Dialog } from '../shared/pageLayout';
 import { errorText } from '../shared/displayValues';
 import { centsOf } from './paymentAmounts';
 
-type Allocation = { label: string; installmentId?: number; additionalChargeId?: number; amount: number };
+type PaymentPart = {
+  id: number;
+  amountDue: string | number;
+  milestoneNameSnapshot?: string | null;
+  currency?: string;
+  allocations?: { amount: string | number }[];
+};
 
-export function PaymentDialog({ applicationId, currency, installments, charges, onClose, onSaved }: { applicationId: string; currency: string; installments: any[]; charges: any[]; onClose: () => void; onSaved: () => void }): JSX.Element {
+type AdditionalCharge = Omit<PaymentPart, 'amountDue' | 'milestoneNameSnapshot'> & {
+  amount: string | number;
+  status: string;
+  description?: string | null;
+};
+
+export function paymentTargets(installments: PaymentPart[], charges: AdditionalCharge[], currency: string) {
+  const remaining = (amount: string | number, allocations: PaymentPart['allocations']) =>
+    centsOf(amount) - (allocations ?? []).reduce((total, item) => total + centsOf(item.amount), 0);
+  return [
+    ...installments.filter(item => !item.currency || item.currency === currency).map(item => ({
+      key: 'part:' + item.id, label: item.milestoneNameSnapshot || 'Payment part',
+      remaining: remaining(item.amountDue, item.allocations), installmentId: item.id,
+    })),
+    ...charges.filter(item => ['APPROVED', 'PAID'].includes(item.status) && (!item.currency || item.currency === currency)).map(item => ({
+      key: 'charge:' + item.id, label: item.description || 'Additional charge',
+      remaining: remaining(item.amount, item.allocations), additionalChargeId: item.id,
+    })),
+  ].filter(item => item.remaining > 0);
+}
+
+type PaymentTarget = ReturnType<typeof paymentTargets>[number];
+
+export function PaymentDialog({ applicationId, currency, targets, onClose, onSaved }: { applicationId: string; currency: string; targets: PaymentTarget[]; onClose: () => void; onSaved: () => void }): JSX.Element {
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('');
   const [reference, setReference] = useState('');
@@ -17,38 +46,32 @@ export function PaymentDialog({ applicationId, currency, installments, charges, 
   const [receipt, setReceipt] = useState<File | null>(null);
   const [target, setTarget] = useState('');
   const [allocationAmount, setAllocationAmount] = useState('');
-  const [allocations, setAllocations] = useState<Allocation[]>([]);
+  const [allocations, setAllocations] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const openParts=installments.filter((item: any) => centsOf(item.amountDue) - (item.allocations ?? []).reduce((n: number, allocation: any) => n + centsOf(allocation.amount), 0) > 0);
-  const openCharges=charges.filter((item: any) => ['APPROVED', 'PAID'].includes(item.status) && centsOf(item.amount) - (item.allocations ?? []).reduce((n: number, allocation: any) => n + centsOf(allocation.amount), 0) > 0);
-  const single=openParts.length+openCharges.length===1;
-  const split=single ? [{label:"",installmentId:openParts[0]?.id,additionalChargeId:openCharges[0]?.id,amount:Number(amount)}] : allocations;
-  const allocated = split.reduce((total, item) => total + item.amount, 0);
+  const received = centsOf(amount);
+  const single = targets.length === 1 ? targets[0] : null;
+  const amounts = single ? { [single.key]: received } : allocations;
+  const allocated = Object.values(amounts).reduce((total, item) => total + item, 0);
+  const balance = received - allocated;
+  const selected = targets.find(item => item.key === target);
+  const added = centsOf(allocationAmount);
+  const available = selected ? selected.remaining - (allocations[selected.key] ?? 0) : 0;
+  const exceedsTarget = Object.entries(amounts).some(([key, cents]) => {
+    const item = targets.find(candidate => candidate.key === key);
+    return !item || cents > item.remaining;
+  });
+  const canSave = targets.length > 0 && received > 0 && balance === 0 && !exceedsTarget;
 
   function addAllocation() {
-    if (!target || !allocationAmount || Number(allocationAmount) <= 0) return;
-    const [kind, rawId] = target.split(':');
-    const installment = installments.find((row) => row.id === Number(rawId));
-    const charge = charges.find((row) => row.id === Number(rawId));
-    const item: Allocation = kind === 'i'
-      ? { label: installment?.milestoneNameSnapshot || 'Installment', installmentId: Number(rawId), amount: Number(allocationAmount) }
-      : { label: charge?.description || 'Charge', additionalChargeId: Number(rawId), amount: Number(allocationAmount) };
-    setAllocations((current) => [...current, item]);
+    if (!selected || added <= 0 || added > available || added > balance) return;
+    setAllocations(current => ({ ...current, [selected.key]: (current[selected.key] ?? 0) + added }));
     setAllocationAmount('');
   }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const value = Number(amount);
-    if (!value || value <= 0) {
-      setError('Enter an amount greater than zero.');
-      return;
-    }
-    if (!split.length || Math.abs(allocated - value) > 0.001) {
-      setError('The parts do not match the payment. Check each amount.');
-      return;
-    }
+    if (!canSave || busy) return;
     setBusy(true);
     setError('');
     try {
@@ -57,13 +80,16 @@ export function PaymentDialog({ applicationId, currency, installments, charges, 
         method: 'POST',
         body: {
           applicationId: Number(applicationId),
-          amountReceived: value,
+          amountReceived: received / 100,
           currency,
           paymentMethod: method || undefined,
           transactionReference: reference || undefined,
           receivedAt: receivedAt || undefined,
           receiptFileId: uploaded?.id ?? null,
-          allocations: split.map((item) => ({ installmentId: item.installmentId, additionalChargeId: item.additionalChargeId, amount: item.amount })),
+          allocations: targets.filter(item => amounts[item.key] > 0).map(item => {
+            const link = 'installmentId' in item ? { installmentId: item.installmentId } : { additionalChargeId: item.additionalChargeId };
+            return { ...link, amount: amounts[item.key] / 100 };
+          }),
         },
       });
       onSaved();
@@ -85,29 +111,48 @@ export function PaymentDialog({ applicationId, currency, installments, charges, 
           <label className="title-4 flex flex-col gap-1">Received at<NepalDateTime value={receivedAt} onChange={setReceivedAt} /></label>
           <label className="title-4 flex flex-col gap-1">Receipt file<input type="file" onChange={(e) => setReceipt(e.target.files?.[0] ?? null)} className={controlClass} /></label>
         </div>
-        {!single && <div className="rounded-xl border border-line p-3">
-          <p className="title-4">Split this payment</p>
-          <div className="mt-3 flex flex-wrap items-end gap-2">
-            <label className="body-6 flex min-w-48 flex-1 flex-col gap-1">Target<select value={target} onChange={(e) => setTarget(e.target.value)} className={controlClass}><option value="">Select…</option>{openParts.map((item: any) => <option key={`i-${item.id}`} value={`i:${item.id}`}>Payment part · {item.milestoneNameSnapshot}</option>)}{openCharges.map((item: any) => <option key={`c-${item.id}`} value={`c:${item.id}`}>Charge · {item.description}</option>)}</select></label>
-            <label className="body-6 w-32 flex flex-col gap-1">Amount<input type="number" min="0.01" step="0.01" value={allocationAmount} onChange={(e) => setAllocationAmount(e.target.value)} className={controlClass} /></label>
-            <Button type="button" variant="secondary" onClick={addAllocation}>Add</Button>
-          </div>
-          {allocations.length > 0 && (
-            <div className="mt-3 divide-y divide-line">
-              {allocations.map((item, index) => (
-                <div key={`${item.label}-${index}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                  <span className="body-6">{item.label} · <Money amount={item.amount} currency={currency} /></span>
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setAllocations((current) => current.filter((_, position) => position !== index))}>Remove</Button>
-                </div>
-              ))}
+        {single ? (
+          <p className="rounded-lg border border-line bg-surface p-3">Apply to {single.label}. Amount due <Money amount={single.remaining / 100} currency={currency} />.</p>
+        ) : targets.length > 0 ? (
+          <div className="rounded-lg border border-line bg-surface p-3">
+            <p className="title-4">Split this payment</p>
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <label className="body-6 flex min-w-48 flex-1 flex-col gap-1">Pay toward
+                <select value={target} onChange={e => setTarget(e.target.value)} className={controlClass}>
+                  <option value="">Choose a payment part or charge</option>
+                  {targets.map(item => {
+                    const due = item.remaining - (allocations[item.key] ?? 0);
+                    return <option key={item.key} value={item.key} disabled={due <= 0}>{item.label} ({currency} {(due / 100).toFixed(2)} remaining)</option>;
+                  })}
+                </select>
+              </label>
+              <label className="body-6 flex w-32 flex-col gap-1">Amount
+                <input type="number" min="0.01" step="0.01" max={Math.max(0, Math.min(available, balance)) / 100}
+                  value={allocationAmount} onChange={e => setAllocationAmount(e.target.value)} className={controlClass} />
+              </label>
+              <Button type="button" variant="secondary" disabled={busy || !selected || added <= 0 || added > available || added > balance} onClick={addAllocation}>Add</Button>
             </div>
-          )}
-          <p className="caption-5 mt-2 text-muted">Allocated <Money amount={allocated} currency={currency} /> of <Money amount={amount || 0} currency={currency} /></p>
-        </div>}
+            {targets.filter(item => allocations[item.key]).map(item => (
+              <div className="mt-2 flex items-center justify-between gap-2 border-t border-line pt-2" key={item.key}>
+                <span>{item.label} — <Money amount={allocations[item.key] / 100} currency={currency} /></span>
+                <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setAllocations(current => {
+                  const next = { ...current };
+                  delete next[item.key];
+                  return next;
+                })}>Remove</Button>
+              </div>
+            ))}
+            <p className="mt-2 body-6" aria-live="polite">
+              Allocated <Money amount={allocated / 100} currency={currency} /> of <Money amount={received / 100} currency={currency} />.
+              {balance !== 0 && <> {balance > 0 ? 'Left to allocate' : 'Overallocated'} <Money amount={Math.abs(balance) / 100} currency={currency} />.</>}
+            </p>
+          </div>
+        ) : <p>No payment parts or approved charges are due.</p>}
+        {exceedsTarget && <p role="alert" className="text-danger">The payment exceeds the amount due. Reduce the amount and try again.</p>}
         {error && <p role="alert" className="body-6 text-danger">{error}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Record payment'}</Button>
+          <Button type="submit" disabled={busy || !canSave}>{busy ? 'Saving…' : 'Record payment'}</Button>
         </div>
       </form>
     </Dialog>

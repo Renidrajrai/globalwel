@@ -14,8 +14,8 @@ import { APPLICATION_STATUSES } from './ApplicationsPage';
 import { validityLabel, DocumentPreview, DocumentThumbnail, documentProgress, DocumentUploadDialog } from './ApplicationDocuments';
 import { ApplicationPassportDialog } from './ApplicationPassportDialog';
 import { InterviewUpdateDialog } from './ApplicationInterviewDialog';
-import { DeploymentDialog } from './ApplicationTravelDialog';
-import { PaymentDialog } from '../finance/RecordPaymentDialog';
+import { DeploymentDialog, travelProgress } from './ApplicationTravelDialog';
+import { PaymentDialog, paymentTargets } from '../finance/RecordPaymentDialog';
 import { SettlementDraftDialog } from '../finance/RefundCalculationDialog';
 import { ChargeStatusDialog, InstallmentTriggerDialog } from '../finance/PaymentPartActions';
 import { centsOf } from '../finance/paymentAmounts';
@@ -73,8 +73,11 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
   const installments: any[] = data.paymentPlan?.installments ?? [];
   const payments: any[] = data.payments ?? [];
   const charges: any[] = data.additionalCharges ?? [];
+  const targets = paymentTargets(installments, charges, data.currency);
   const documentSummary = documentProgress(data);
   const documents: any[] = documentSummary.documents;
+  const priced = Boolean(data.selectedJobPostingId) && data.agreedBaseAmount != null;
+  const unpriced = 'Not priced yet — choose the final job';
   const interviews: any[] = data.interviews ?? [];
 
   const nextInterview = interviews
@@ -95,20 +98,6 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
   ];
   const active = tabs.find((item) => item.key === tab) ?? tabs[0];
 
-  const steps = [
-    { label: 'Add the passport', done: Boolean(data.usedPassportId), action: () => setPassportOpen(true) },
-    { label: 'Choose the final job', done: Boolean(data.selectedJobPostingId), action: () => workspace && preferences.length ? setPostingOpen(true) : navigate('/applications/' + id + '/stats?tab=recruitment') },
-    { label: 'Create the payment plan', done: Boolean(data.paymentPlan), action: () => workspace ? setTab('finance') : navigate('/applications/' + id + '/stats?tab=finance') },
-    { label: 'Add or renew documents', done: documentSummary.outstanding === 0, action: () => workspace ? setTab('documents') : navigate('/applications/' + id + '/stats?tab=documents') },
-    { label: nextInterview ? 'Open the interview' : 'Schedule the interview', done: Boolean(latestCompletedInterview), action: () => {
-      if (workspace && !nextInterview && preferences.length) setInterviewOpen(true);
-      else if (workspace) setTab('recruitment');
-      else navigate('/applications/' + id + '/stats?tab=interviews');
-    } },
-    { label: 'Mark as sent to company', done: Boolean(data.deployment?.sentToCompanyAt), action: () => setDeploymentOpen(true) },
-    { label: 'Add travel details', done: Boolean(data.deployment?.departedNepalAt), action: () => setDeploymentOpen(true) },
-  ];
-  const next = steps.find(step => !step.done);
 
   async function createPaymentPlan() {
     setActionError('');
@@ -145,18 +134,13 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
         hint={`${candidateName(data.candidate)} · ${statusLabel(data.status)}`}
         actions={(
           <div className="flex flex-wrap gap-2">
-            {!workspace && <Button variant="secondary" onClick={() => navigate(`/applications/${id}/stats`)}>Application stats</Button>}
+            {!workspace && <Button variant="secondary" onClick={() => navigate(`/applications/${id}/stats`)}>Open workspace</Button>}
             <details className="rounded-lg border border-line p-2"><summary className="cursor-pointer text-sm">More actions</summary>{!data.closedAt && !data.status.startsWith("CLOSED_") && <Button type="button" variant="ghost" size="sm" onClick={() => setPassportOpen(true)}>Choose passport</Button>}<Button type="button" size="sm" variant="ghost" onClick={() => setStatusOpen(true)}>Change status</Button></details>
           </div>
         )}
       />
 
       {actionError && <p role="alert" className="body-6 mb-4 text-danger">{actionError}</p>}
-      <section className="my-4 rounded-xl border border-line bg-surface p-4">
-        <h2 className="title-3">Next step</h2>
-        {next ? <Button type="button" className="mt-2" onClick={next.action}>{next.label}</Button> : <p>Everything is done</p>}
-        <ul className="mt-3 space-y-1">{steps.map(step => <li key={step.label}><span aria-hidden="true">{step.done ? "✓ " : "○ "}</span><span className="sr-only">{step.done ? "Done. " : "Pending. "}</span>{step.label}</li>)}</ul>
-      </section>
 
       {!workspace && (
         <div className="mt-5 grid gap-4 xl:grid-cols-2">
@@ -184,21 +168,21 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
           <section className="rounded-xl border border-line bg-surface p-4">
             <h2 className="title-3">Recruitment progress</h2>
             <dl className="mt-3 grid gap-3 sm:grid-cols-2">
-              <div><dt className="caption-5 text-muted">Current stage</dt><dd className="body-5 mt-1">{statusLabel(data.deployment?.status || data.status)}</dd></div>
+              <div><dt className="caption-5 text-muted">Current stage</dt><dd className="body-5 mt-1">{statusLabel(data.status)}</dd></div>
               <div><dt className="caption-5 text-muted">Documents</dt><dd className="body-5 mt-1">{documentSummary.complete} completed · {documentSummary.outstanding} outstanding</dd></div>
               <div><dt className="caption-5 text-muted">Interview</dt><dd className="body-5 mt-1">{nextInterview ? `Next: ${nextInterview.roundType} · ${dateTime(nextInterview.scheduledAt)}` : latestCompletedInterview ? `Last result: ${latestCompletedInterview.result || 'Completed'}` : 'No interview scheduled'}</dd></div>
-              <div><dt className="caption-5 text-muted">Travel</dt><dd className="body-5 mt-1">{data.deployment?.status || 'Not started'}</dd></div>
+              <div><dt className="caption-5 text-muted">Travel</dt><dd className="body-5 mt-1">{travelProgress(data.deployment)}</dd></div>
             </dl>
             <Link className="body-6 mt-4 inline-flex text-primary underline-offset-2 hover:underline" to={`/applications/${id}/stats`}>Open application workspace</Link>
           </section>
 
           <section className="rounded-xl border border-line bg-surface p-4">
-            <h2 className="title-3">Job and agreed price</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="title-3">Job and agreed price</h2>{!data.selectedJobPostingId && preferences.length > 0 && <Button size="sm" onClick={() => setPostingOpen(true)}>Choose the final job</Button>}</div>
             <p className="body-5 mt-3">{data.selectedJobPosting?.jobTitle?.name || 'Job not selected'}</p>
             {data.selectedJobPosting?.demand?.link && <p className="caption-5 mt-1 text-muted">{data.selectedJobPosting.demand.link.company?.name} · {data.selectedJobPosting.demand.link.agency?.name}</p>}
             <dl className="mt-3 grid gap-3 sm:grid-cols-2">
               <div><dt className="caption-5 text-muted">Base job price</dt><dd className="title-3 mt-1">{data.selectedJobPosting?.jobTitle?.name && data.agreedBaseAmount != null ? <>{data.selectedJobPosting.jobTitle.name} · <Money amount={data.agreedBaseAmount} currency={data.currency} /></> : "-"}</dd></div>
-              <div><dt className="caption-5 text-muted">Total payable</dt><dd className="title-3 mt-1"><Money amount={summary?.totalPayable ?? data.agreedTotalSnapshot} currency={data.currency} /></dd></div>
+              <div><dt className="caption-5 text-muted">Total payable</dt><dd className="title-3 mt-1">{priced ? <Money amount={summary?.totalPayable ?? data.agreedTotalSnapshot} currency={data.currency} /> : unpriced}</dd></div>
             </dl>
             {(data.priceComponents ?? []).length > 0 && (
               <div className="mt-3 divide-y divide-line border-t border-line pt-2">
@@ -280,12 +264,12 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                     <p className="text-sm font-semibold text-fg">{data.selectedJobPosting?.jobTitle?.name || 'No job selected yet'}</p>
                     <p className="mt-1 text-sm text-muted">{data.selectedJobPosting?.demand?.link ? `${data.selectedJobPosting.demand.link.company?.name || '—'} · ${data.selectedJobPosting.demand.link.agency?.name || '—'}` : 'Company and agency not yet assigned'}</p>
                   </div>
-                  {data.selectedJobPostingId && (
+                  {priced ? (
                     <div className="mt-4 grid gap-4 border-t border-line pt-4 sm:grid-cols-2">
                       <div><p className="text-xs text-muted">Agreed base price</p><p className="mt-1 text-sm font-semibold text-fg"><Money amount={data.agreedBaseAmount} currency={data.currency} /></p></div>
                       <div><p className="text-xs text-muted">Total agreed amount</p><p className="mt-1 text-sm font-semibold text-fg"><Money amount={summary?.totalPayable ?? data.agreedTotalSnapshot} currency={data.currency} /></p></div>
                     </div>
-                  )}
+                  ) : <p className="mt-3 body-6 text-muted">{unpriced}</p>}
                 </section>
 
                 {preferences.length > 0 && (
@@ -321,6 +305,13 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                   </div>
                 </div>
 
+                                <div className="rounded-xl border border-line bg-surface p-4">
+                  <p className="title-4">{documentSummary.complete} of {documentSummary.required.length} required documents complete</p>
+                  {documentSummary.needsAttention.length > 0 && <ul className="mt-2 space-y-1 body-6 text-muted">
+                    {documentSummary.needsAttention.map(({ label, reason }) => <li key={label}>{label} — {reason}</li>)}
+                  </ul>}
+                </div>
+
                 {documents.length ? (
                   <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
                     {documents.map((doc: any) => {
@@ -332,7 +323,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                             <div className="flex flex-wrap items-center gap-2">
                               <h3 className="text-sm font-semibold text-fg">{doc.documentType}</h3>{doc.expiryDate && <span className="rounded-md bg-surface px-2">{validityLabel(doc.expiryDate)}</span>}
                               {doc.isCurrent && <span className="rounded-full bg-soft-matcha px-2 py-0.5 text-xs font-medium text-primary">Current</span>}
-                              {expired ? <StatusBadge value="EXPIRED" /> : <StatusBadge value={doc.verificationStatus} />}
+                              {expired ? <StatusBadge value="EXPIRED" /> : doc.verificationStatus && <StatusBadge value={doc.verificationStatus} />}
                             </div>
                             <p className="mt-1 text-xs leading-5 text-muted">{[doc.documentNumber ? `Number: ${doc.documentNumber}` : null, `Version ${doc.versionNumber}`, `Source: ${doc.source}`].filter(Boolean).join(' · ')}</p>
                             <p className="mt-1 text-xs text-muted">Issued: {dateOnly(doc.issueDate)} · Expires: {dateOnly(doc.expiryDate)}</p>
@@ -393,15 +384,13 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                       <p className="mt-1 text-sm text-muted">Track the applicant's journey from Nepal to joining the company.</p>
                     </div>
                     <div className="flex items-center gap-3">
-                      <StatusBadge value={data.deployment?.status || 'PENDING'} />
+                      <span className="body-6 text-muted">{travelProgress(data.deployment)}</span>
                       <Button size="sm" variant="secondary" onClick={() => setDeploymentOpen(true)}>Update</Button>
                     </div>
                   </div>
 
                   <div className="mt-4 divide-y divide-line rounded-xl border border-line bg-surface px-4">
                     {[
-                      { label: 'Job selected', done: Boolean(data.selectedJobPostingId), detail: data.selectedJobPosting?.jobTitle?.name || 'No job selected' },
-                      { label: 'Documents completed', done: documentSummary.outstanding === 0, detail: `${documentSummary.complete} completed · ${documentSummary.outstanding} outstanding` },
                       { label: 'Sent to company', done: Boolean(data.deployment?.sentToCompanyAt), detail: data.deployment?.sentToCompanyAt ? `${dateTime(data.deployment.sentToCompanyAt)} · ${data.deployment.sentTo || 'Recipient not recorded'}` : 'Not recorded yet' },
                       { label: 'Departed Nepal', done: Boolean(data.deployment?.departedNepalAt), detail: data.deployment?.departedNepalAt ? `${dateTime(data.deployment.departedNepalAt)} · ${data.deployment.flightReference || 'No flight reference'}` : 'Not recorded yet' },
                       { label: 'Arrived', done: Boolean(data.deployment?.arrivedAt), detail: data.deployment?.arrivedAt ? dateTime(data.deployment.arrivedAt) : 'Not recorded yet' },
@@ -412,7 +401,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                           <p className="text-sm font-medium text-fg">{item.label}</p>
                           <p className="mt-1 text-xs text-muted">{item.detail}</p>
                         </div>
-                        <span className={`shrink-0 text-xs font-medium ${item.done ? 'text-primary' : 'text-muted'}`}>{item.done ? 'Completed' : 'Pending'}</span>
+                        <span className={`shrink-0 text-xs font-medium ${item.done ? 'text-primary' : 'text-muted'}`}>{item.done ? 'Recorded' : 'Not recorded'}</span>
                       </div>
                     ))}
                   </div>
@@ -433,24 +422,25 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                   <h2 className="text-base font-semibold text-fg">Payment summary</h2>
                   <div className="mt-3 grid gap-3 sm:grid-cols-3">
                     {[
-                      { label: 'Total payable', value: summary?.totalPayable ?? data.agreedTotalSnapshot },
-                      { label: 'Amount received', value: summary?.received ?? '0' },
-                      { label: 'Remaining balance', value: summary?.outstanding ?? '0' },
+                      { label: 'Total payable', value: priced ? summary?.totalPayable ?? data.agreedTotalSnapshot : null },
+                      { label: 'Amount received', value: summary?.received },
+                      { label: 'Remaining balance', value: priced ? summary?.outstanding : null },
                     ].map((item) => (
                       <div key={item.label} className="rounded-xl border border-line bg-surface p-4">
                         <p className="text-xs text-muted">{item.label}</p>
-                        <p className="mt-2 text-lg font-semibold tabular-nums text-fg"><Money amount={item.value} currency={data.currency} /></p>
+                        <p className="mt-2 text-lg font-semibold tabular-nums text-fg">{!priced && item.label !== 'Amount received' ? unpriced : <Money amount={item.value} currency={data.currency} />}</p>
                       </div>
                     ))}
                   </div>
                 </section>
 
                 <div className="flex flex-wrap gap-2">
-                  {!data.selectedJobPostingId && <p>This application has no price yet. <Button onClick={()=>preferences.length ? setPostingOpen(true) : setTab("recruitment")}>Choose the final job first</Button></p>}
-                {!data.paymentPlan && data.selectedJobPostingId && <Button size="sm" onClick={() => void createPaymentPlan()}>Create payment plan</Button>}
-                  <Button size="sm" variant="secondary" onClick={() => setPaymentOpen(true)}>Record payment</Button>
+                  {!priced && !data.selectedJobPostingId && preferences.length > 0 && <Button size="sm" variant="secondary" onClick={() => setPostingOpen(true)}>Choose the final job</Button>}
+                  {!data.paymentPlan && priced && <Button size="sm" onClick={() => void createPaymentPlan()}>Create payment plan</Button>}
+                  <Button size="sm" variant="secondary" disabled={!targets.length} onClick={() => setPaymentOpen(true)}>Record payment</Button>
                   <Button size="sm" variant="secondary" onClick={() => setChargeOpen(true)}>Add charge</Button>
                 </div>
+                {!targets.length && <p className="body-6 text-muted">{!priced ? 'Choose the final job and create a payment plan, or approve an additional charge.' : !data.paymentPlan ? 'Create a payment plan or approve an additional charge before recording a payment.' : 'No payment parts or approved charges are due.'}</p>}
 
                 <details className="rounded-xl border border-line bg-surface">
                   <summary className="list-none cursor-pointer px-4 py-4 text-sm font-semibold text-fg [&::-webkit-details-marker]:hidden">Installments ({installments.length})</summary>
@@ -686,8 +676,7 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
         <PaymentDialog
           applicationId={id}
           currency={data.currency}
-          installments={installments}
-          charges={charges}
+          targets={targets}
           onClose={() => setPaymentOpen(false)}
           onSaved={() => { setPaymentOpen(false); reload(); reloadSummary(); }}
         />

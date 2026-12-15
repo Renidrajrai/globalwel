@@ -182,7 +182,7 @@ function FieldError({ value }: { value?: string }) {
 function StepProgress({ current }: { current: Step }) {
   return (
     <nav aria-label="Register applicant progress">
-      <ol className="grid grid-cols-4 gap-2">
+      <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {stepLabels.map((label, index) => {
           const number = (index + 1) as Step;
           const active = current === number;
@@ -191,9 +191,9 @@ function StepProgress({ current }: { current: Step }) {
           return (
             <li key={label} className="min-w-0">
               <div
-                className={`flex items-center gap-2 border-b-2 pb-3 ${
+                className={`flex h-full items-center gap-2 rounded-lg border p-2.5 ${
                   active
-                    ? 'border-primary'
+                    ? 'border-primary bg-soft-matcha'
                     : completed
                       ? 'border-primary/40'
                       : 'border-line'
@@ -209,24 +209,17 @@ function StepProgress({ current }: { current: Step }) {
                         : 'bg-surface text-muted'
                   }`}
                 >
-                  {completed ? '✓' : number}
+                  {number}
                 </span>
 
                 <span
-                  className={`hidden truncate text-xs font-semibold sm:block ${
+                  className={`text-xs font-semibold ${
                     active ? 'text-primary' : 'text-muted'
                   }`}
                 >
                   {label}
                 </span>
 
-                <span
-                  className={`truncate text-xs font-semibold sm:hidden ${
-                    active ? 'text-primary' : 'text-muted'
-                  }`}
-                >
-                  {number}/{stepLabels.length}
-                </span>
               </div>
             </li>
           );
@@ -1031,9 +1024,9 @@ export default function RegisterApplicantPage() {
 
   const stepInfo = {
     1: {
-      title: 'Find an applicant',
+      title: 'Search by passport number',
       description:
-        'Start by checking whether this passport is already registered.',
+        'Check whether the applicant already has a record. You can continue if you do not have their passport.',
     },
     2: {
       title: candidate ? 'Confirm applicant' : 'Applicant details',
@@ -1044,12 +1037,12 @@ export default function RegisterApplicantPage() {
     3: {
       title: 'Choose a passport',
       description:
-        'Select the passport that will be used for this application.',
+        candidate && lookup?.found ? 'The passport search found a match. Review which passport to use.' : 'Use a saved passport, add one, or continue without one.',
     },
     4: {
       title: 'Create the application',
       description:
-        'Choose the applicant source and the job jobs the person wants.',
+        'Tell us how the person applied and choose the jobs they want.',
     },
   }[step];
 
@@ -1089,7 +1082,7 @@ export default function RegisterApplicantPage() {
 
       <section className="overflow-hidden rounded-2xl border border-line bg-surface">
         {/* Current step heading */}
-        <header className="border-b border-line px-5 py-5 sm:px-7">
+        <header className="border-b border-line bg-soft-matcha/50 px-4 py-5 sm:px-7">
           <p className="text-xs font-semibold uppercase tracking-wider text-primary">
             Step {step} of 4
           </p>
@@ -1120,7 +1113,7 @@ export default function RegisterApplicantPage() {
           )}
         </header>
 
-        <div className="p-5 sm:p-7">
+        <div className="p-4 sm:p-7">
           {message && (
             <p
               role="alert"
@@ -1136,17 +1129,6 @@ export default function RegisterApplicantPage() {
 
           {step === 1 && (
             <div className="max-w-2xl space-y-5">
-              <div>
-                <h3 className="text-base font-semibold text-fg">
-                  Search by passport number
-                </h3>
-
-                <p className="mt-1 text-sm leading-6 text-muted">
-                  This helps identify an existing applicant and
-                  prevents duplicate records.
-                </p>
-              </div>
-
               <form
                 onSubmit={doLookup}
                 className="space-y-4"
@@ -1182,9 +1164,6 @@ export default function RegisterApplicantPage() {
                     {busy ? 'Searching...' : 'Search applicant'}
                   </Button>
 
-                  <span className="text-xs text-muted">
-                    Search by passport number (Nepal).
-                  </span>
                 </div>
               </form>
 
@@ -1193,7 +1172,7 @@ export default function RegisterApplicantPage() {
                   setLookup(null); setCandidate(null); setUsedPassportId(null);
                   setPassportChoiceMade(false); setMessage(null); setErrors({}); setStep(2);
                 }}>
-                  Continue without lookup
+                  Continue without searching
                 </Button>
               </div>
 
@@ -1619,7 +1598,7 @@ export default function RegisterApplicantPage() {
                 <p className="mt-1 text-sm leading-6 text-muted">
                   Select an existing passport or add a new one.
                   You can also continue without a passport, but
-                  the application will be placed on hold.
+                  the application will be put on hold.
                 </p>
               </div>
 
@@ -1678,7 +1657,7 @@ export default function RegisterApplicantPage() {
                     {/* No passport option */}
                     <label
                       className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition ${
-                        !usedPassportId
+                        passportChoiceMade && !usedPassportId
                           ? 'border-primary bg-soft-matcha'
                           : 'border-line bg-bg hover:border-primary/50'
                       }`}
@@ -1686,7 +1665,7 @@ export default function RegisterApplicantPage() {
                       <input
                         type="radio"
                         name="used-passport"
-                        checked={!usedPassportId}
+                        checked={passportChoiceMade && !usedPassportId}
                         onChange={() => { setUsedPassportId(null); setPassportChoiceMade(true); setNoPassportConfirmed(false); }}
                         className="mt-1 accent-primary"
                       />
@@ -1721,6 +1700,7 @@ export default function RegisterApplicantPage() {
                             type="radio"
                             name="used-passport"
                             checked={selected}
+                          disabled={busy}
                             onChange={() => { setUsedPassportId(passport.id); setPassportChoiceMade(true); setNoPassportConfirmed(false); }}
                             className="mt-1 accent-primary"
                           />
@@ -1914,6 +1894,8 @@ export default function RegisterApplicantPage() {
 
               <div className="flex flex-wrap justify-end border-t border-line pt-5">
                 <Button
+                  type="button"
+                  disabled={busy || passportLoading}
                   onClick={() => {
                     setMessage(null);
                     setErrors({});
@@ -1962,7 +1944,7 @@ export default function RegisterApplicantPage() {
                 </div>
                 {!selectedPassport && (
                   <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-                    <p>No passport selected. This application will be created ON HOLD until a valid passport is available.</p>
+                    <p>No passport selected. This application will be placed on hold until a valid passport is available.</p>
                     <label className="mt-3 flex items-start gap-2">
                       <input type="checkbox" checked={noPassportConfirmed} onChange={(event) => setNoPassportConfirmed(event.target.checked)} className="mt-1 accent-primary" />
                       <span>I confirm that this applicant has no passport selected and the application should be placed on hold.</span>
@@ -2078,9 +2060,7 @@ export default function RegisterApplicantPage() {
                   </h3>
 
                   <p className="mt-1 text-xs leading-5 text-muted">
-                    Select one or more available job postings.
-                    The order you select them determines the
-                    preference order.
+                    Choose jobs in the applicant’s order of preference.
                   </p>
                 </div>
 
@@ -2098,7 +2078,7 @@ export default function RegisterApplicantPage() {
                 {/* Selected preference count */}
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-semibold text-fg">
-                    Available job postings
+                    Available jobs
                   </p>
 
                   <span className="rounded-full bg-soft-matcha px-3 py-1 text-xs font-semibold text-primary">
@@ -2161,8 +2141,8 @@ export default function RegisterApplicantPage() {
                   {!visiblePostings.length && (
                     <p className="p-5 text-center text-sm text-muted">
                       {postings.length
-                        ? 'No job postings match your search.'
-                        : 'No available job postings have been found.'}
+                        ? 'No jobs match your search.'
+                        : 'No jobs are available yet.'}
                     </p>
                   )}
                 </div>
@@ -2239,8 +2219,7 @@ export default function RegisterApplicantPage() {
               {/* Final action */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
                 <p className="max-w-sm text-xs leading-5 text-muted">
-                  Review the applicant, passport and selected job
-                  preferences before creating the application.
+                  {selectedPostingIds.length ? 'Review the applicant, passport and job choices before creating the application.' : 'Choose at least one job to continue.'}
                 </p>
 
                 <Button
@@ -2248,7 +2227,7 @@ export default function RegisterApplicantPage() {
                   disabled={
                     busy ||
                     catalogueLoading ||
-                    !postings.length
+                    !selectedPostingIds.length
                   }
                 >
                   {busy

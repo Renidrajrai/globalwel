@@ -27,7 +27,7 @@ export function CandidatesPage(): JSX.Element {
           { header: 'Phone', cell: (row: any) => row.phone || '—' },
           { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
         ],
-        rowTo: (row: any) => `/applicants/${row.id}`,
+        rowTo: (row: any) => `/candidates/${row.id}`,
         primary: { label: 'New register applicant', to: '/intake' },
         empty: { title: 'No applicants yet.' },
       }}

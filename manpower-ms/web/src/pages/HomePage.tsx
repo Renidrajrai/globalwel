@@ -2,7 +2,8 @@ import { statusLabel } from '../lib/labels';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, useNavigate,useParams,useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
-import { ErrorState, SkeletonRows } from '../components/ui';
+import { Button } from '../components/Button';
+import { EmptyState, ErrorState, PageHeader, SkeletonRows } from '../components/ui';
 import { MODULES } from '../lib/modules';
 import { api } from '../lib/api';
 import { useJson } from '../lib/useApi';
@@ -33,16 +34,51 @@ function searchGroups(data: SearchResult | null): SearchGroup[] {
 
 const attentionLabels={missing:'Applications waiting for a passport',passport:'Passports ending within 90 days',document:'Documents ending soon or expired',interview:'Interviews today',job:'Applications waiting for a final job'};
 type AttentionKind=keyof typeof attentionLabels;
-function AttentionBox(){
-  const result=useJson<Record<AttentionKind,number>>('/analytics/attention');
-  return <section className="mt-5 rounded-xl border border-line p-4"><h2 className="title-3">Needs your attention</h2>{result.error?<ErrorState message="Could not load reminders. Try again." retry={result.reload}/>:!result.data?<SkeletonRows rows={2}/>:Object.values(result.data).every(n=>n===0)?<p>Nothing needs attention today</p>:Object.entries(attentionLabels).map(([key,label])=><Link key={key} className="block py-1 text-primary underline" to={'/attention/'+key}>{label}: {result.data?.[key as AttentionKind]}</Link>)}</section>;
+function AttentionBox() {
+  const result = useJson<Record<AttentionKind, number>>('/analytics/attention');
+  const links = result.data
+    ? (Object.keys(attentionLabels) as AttentionKind[]).filter(key => result.data![key] > 0)
+    : [];
+  return <section className="mt-5 rounded-xl border border-line bg-surface p-4">
+    <h2 className="title-3">Needs your attention</h2>
+    {result.error ? <ErrorState message="Could not load reminders. Try again." retry={result.reload} />
+      : result.loading || !result.data ? <SkeletonRows rows={2} />
+      : !links.length ? <p className="mt-2 body-6 text-muted">Nothing needs attention today</p>
+      : <ul className="mt-2 divide-y divide-line">{links.map(key => <li key={key}>
+        <Link className="flex items-center justify-between gap-3 py-2 text-primary hover:underline" to={'/attention/' + key}>
+          {attentionLabels[key]} <span className="rounded-full bg-soft-matcha px-2">{result.data?.[key]}</span>
+        </Link>
+      </li>)}</ul>}
+  </section>;
 }
-export function AttentionPage(){
-  const {kind}=useParams();
-  const [params,setParams]=useSearchParams();
-  const page=Math.max(1,Number(params.get('page'))||1);
-  const result=useJson<{rows:{name:string;to:string}[];more:boolean}>('/analytics/attention?kind='+encodeURIComponent(kind||'')+'&page='+page);
-  return <section><Link to="/">Back to Home</Link><h1 className="heading-5">{attentionLabels[kind as AttentionKind]}</h1>{result.error?<ErrorState message="Could not load these records. Try again." retry={result.reload}/>:!result.data?<SkeletonRows rows={2}/>:<>{!result.data.rows.length && <p>No records found.</p>}{result.data.rows.map((r,i)=><Link key={i} className="block py-2 text-primary underline" to={r.to}>{r.name}</Link>)}<nav className="flex gap-4"><button disabled={page===1} onClick={()=>setParams({page:String(page-1)})}>Previous</button><span>Page {page}</span><button disabled={!result.data.more} onClick={()=>setParams({page:String(page+1)})}>Next</button></nav></>}</section>;
+
+export function AttentionPage() {
+  const { kind } = useParams();
+  const [params, setParams] = useSearchParams();
+  const rawPage = Number(params.get('page') ?? '1');
+  const page = Number.isSafeInteger(rawPage) && rawPage >= 1 && rawPage <= 100000 ? rawPage : 1;
+  const label = kind && Object.hasOwn(attentionLabels, kind) ? attentionLabels[kind as AttentionKind] : undefined;
+  const result = useJson<{ rows: { name: string; to: string }[]; more: boolean }>(
+    label ? '/analytics/attention?kind=' + encodeURIComponent(kind!) + '&page=' + page : '',
+  );
+  const rows = result.data?.rows ?? [];
+  const more = result.data?.more === true;
+  return <section>
+    <PageHeader title={label ?? 'Reminder not found'} actions={<Link className="button-link-secondary" to="/">Back to Home</Link>} />
+    {!label ? <EmptyState title="This reminder does not exist." hint="Return to Home to choose another reminder." />
+      : result.error ? <ErrorState message="Could not load these records. Try again." retry={result.reload} />
+      : !result.data ? <SkeletonRows rows={2} />
+      : !rows.length ? <><EmptyState title="No records on this page" hint="There are no matching records here." />{page > 1 && <Button className="mt-3" type="button" variant="secondary" onClick={() => setParams({ page: '1' })}>Back to first page</Button>}</>
+      : <><ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+          {rows.map((row, i) => <li key={row.to + ':' + i}><Link className="block rounded-lg px-4 py-3 text-primary hover:bg-soft-matcha hover:underline" to={row.to}>{row.name}</Link></li>)}
+        </ul>
+        {(page > 1 || more) && <nav aria-label="Reminder pages" className="mt-4 flex flex-wrap items-center gap-3">
+          <Button type="button" variant="secondary" disabled={page === 1} onClick={() => setParams({ page: String(page - 1) })}>Previous</Button>
+          <span className="body-6 text-muted">Page {page}</span>
+          <Button type="button" variant="secondary" disabled={!more} onClick={() => setParams({ page: String(page + 1) })}>Next</Button>
+        </nav>}
+      </>}
+  </section>;
 }
 
 export default function HomePage() {

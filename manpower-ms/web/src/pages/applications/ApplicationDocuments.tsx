@@ -1,3 +1,4 @@
+import { dateInputValue } from '../../lib/dates';
 import { statusLabel } from '../../lib/labels';
 import { useEffect, useState, type FormEvent, type JSX } from 'react';
 import { Button } from '../../components/Button';
@@ -46,10 +47,10 @@ function applicationDocuments(data: any): any[] {
   const documents = (data.documents ?? []).map((doc: any) => ({ ...doc, source: 'Application' }));
   for (const use of data.documentUses ?? []) {
     const doc = use.candidateDocument;
-    if (doc) documents.push({ id: `candidate-${doc.id}`, documentType: use.purpose || doc.documentType, documentNumber: null, issueDate: null, expiryDate: null, verificationStatus: 'UPLOADED', versionNumber: doc.versionNumber, isCurrent: doc.isCurrent, storedFileId: doc.storedFileId, storedFile: doc.storedFile, uploadedAt: doc.uploadedAt, source: 'Candidate' });
+    if (doc) documents.push({ id: `candidate-${doc.id}`, documentType: use.purpose || doc.documentType, documentNumber: null, issueDate: null, expiryDate: null, verificationStatus: null, versionNumber: doc.versionNumber, isCurrent: doc.isCurrent, storedFileId: doc.storedFileId, storedFile: doc.storedFile, uploadedAt: doc.uploadedAt, source: 'Candidate' });
   }
   const passport = data.usedPassport;
-  if (passport?.storedFile && !documents.some((doc: any) => doc.storedFileId === passport.storedFile.id)) documents.push({ id: `passport-${passport.id}`, documentType: 'Passport', documentNumber: null, issueDate: passport.issueDate, expiryDate: passport.expiryDate, verificationStatus: 'UPLOADED', versionNumber: 1, isCurrent: passport.isCurrent, storedFileId: passport.storedFile.id, storedFile: passport.storedFile, source: 'Candidate passport' });
+  if (passport?.storedFile && !documents.some((doc: any) => doc.storedFileId === passport.storedFile.id)) documents.push({ id: `passport-${passport.id}`, documentType: 'Passport', documentNumber: null, issueDate: passport.issueDate, expiryDate: passport.expiryDate, verificationStatus: null, versionNumber: 1, isCurrent: passport.isCurrent, storedFileId: passport.storedFile.id, storedFile: passport.storedFile, source: 'Candidate passport' });
   return documents;
 }
 
@@ -61,11 +62,39 @@ const requiredDocumentStages: { type: string; label: string; stage: (data: any) 
   { type: 'WORK PERMIT', label: 'Work permit', stage: (data) => (data.documents ?? []).some((doc: any) => /offer/i.test(doc.documentType) && doc.verificationStatus === 'VERIFIED') },
 ];
 
-export function documentProgress(data: any) {
+function matchesDocumentType(documentType: string, required: string) {
+  const type = documentType.trim().toUpperCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+  if (required === 'PCC') return /\bPCC\b|POLICE (REPORT|CLEARANCE)/.test(type);
+  return type.includes(required);
+}
+
+export function documentProgress(data: any, today = dateInputValue(new Date())) {
   const documents = applicationDocuments(data);
-  const required = requiredDocumentStages.filter((item) => item.stage(data));
-  const complete = required.filter((item) => documents.some((doc) => doc.isCurrent && (doc.documentType.toUpperCase().includes(item.type) || (item.type === 'PCC' && /^police (report|clearance)/i.test(doc.documentType))) && ['VERIFIED', 'UPLOADED'].includes(doc.verificationStatus) && (!doc.expiryDate || String(doc.expiryDate).slice(0, 10) >= new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kathmandu' }))));
-  return { documents, required, complete: complete.length, outstanding: required.length - complete.length };
+  const required = requiredDocumentStages.filter(item => item.stage(data));
+  const needsAttention = required.flatMap(item => {
+    let reason: string;
+    if (item.type === 'PASSPORT') {
+      const passport = data.usedPassport;
+      if (!passport?.storedFile?.id) reason = 'Select a passport with a file';
+      else if (!passport.expiryDate) reason = 'Expiry date missing';
+      else if (String(passport.expiryDate).slice(0, 10) < today) reason = 'Expired';
+      else if (passport.issueDate && String(passport.issueDate).slice(0, 10) > today) reason = 'Not valid yet';
+      else return [];
+    } else {
+      const current = documents.filter(doc => doc.isCurrent && matchesDocumentType(doc.documentType, item.type));
+      const unexpired = current.filter(doc => !doc.expiryDate || String(doc.expiryDate).slice(0, 10) >= today);
+      const checked = unexpired.filter(doc => doc.verificationStatus === 'VERIFIED');
+      const expiryRequired = item.type === 'PCC' || item.type === 'MEDICAL';
+      if (checked.some(doc => !expiryRequired || doc.expiryDate)) return [];
+      if (!current.length) reason = 'Missing';
+      else if (!unexpired.length) reason = 'Expired';
+      else if (checked.length && expiryRequired) reason = 'Expiry date missing';
+      else if (unexpired.every(doc => doc.verificationStatus === 'REJECTED')) reason = 'Not accepted';
+      else reason = 'Awaiting verification';
+    }
+    return [{ label: item.label, reason }];
+  });
+  return { documents, required, complete: required.length - needsAttention.length, outstanding: needsAttention.length, needsAttention };
 }
 
 const VERIFICATION_STATUSES = ['PENDING', 'VERIFIED', 'REJECTED'];

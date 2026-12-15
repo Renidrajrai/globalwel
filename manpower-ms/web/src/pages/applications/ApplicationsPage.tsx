@@ -63,7 +63,7 @@ export function ApplicationsPage(): JSX.Element {
                 <td className="body-6 p-3">{statusLabel(row.sourceType)}</td>
                 <td className="body-6 p-3">{row.selectedJobPosting?.jobTitle?.name || <span className="text-muted">Not selected</span>}</td>
                 <td className="body-6 p-3"><StatusBadge value={row.status} /></td>
-                <td className="body-6 p-3"><Money amount={row.agreedTotalSnapshot} currency={row.currency} /></td>
+                <td className="body-6 p-3">{(row.selectedJobPostingId && row.agreedBaseAmount != null ? <Money amount={row.agreedTotalSnapshot} currency={row.currency} /> : <span className="text-muted">Not priced yet</span>)}</td>
                 <td className="body-6 p-3">{dateOnly(row.closedAt)}</td>
               </tr>
             ))}

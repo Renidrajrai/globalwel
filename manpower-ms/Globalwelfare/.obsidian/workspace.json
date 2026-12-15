@@ -11,10 +11,14 @@
             "id": "5be93b04d1c66aab",
             "type": "leaf",
             "state": {
-              "type": "empty",
-              "state": {},
+              "type": "markdown",
+              "state": {
+                "file": "11 - Development Tasks/Active Tasks/GW-REV-017 - Applicant Registration and Application Workflow Polish.md",
+                "mode": "source",
+                "source": false
+              },
               "icon": "lucide-file",
-              "title": "New tab"
+              "title": "GW-REV-017 - Applicant Registration and Application Workflow Polish"
             }
           }
         ]
@@ -186,6 +190,11 @@
   },
   "active": "5be93b04d1c66aab",
   "lastOpenFiles": [
+    "11 - Development Tasks/Active Tasks/GW-REV-017 — Applicant Registration and Application Workflow Polish.md",
+    "11 - Development Tasks/Active Tasks/GW-REV-017 - Applicant Registration and Application Workflow Polish.md",
+    "11 - Development Tasks/00 - Backlog.md.md",
+    "11 - Development Tasks/08 - Decisions Decisions and Discrepancies.md.md",
+    "11 - Development Tasks/Review Index - Staff Walkthrough.md.md",
     "11 - Development Tasks/Completed Tasks/GW-REV-015 - What To Do Next Box.md.md",
     "11 - Development Tasks/Active Tasks/GW-REV-003 - Simple Words and Friendly Status.md",
     "11 - Development Tasks/Completed Tasks/GW-REV-013 - Simpler Job Order Form.md.md",
@@ -193,7 +202,6 @@
     "11 - Development Tasks/Completed Tasks/GW-REV-003 - Simple Words and Friendly Status.md",
     "11 - Development Tasks/Completed Tasks/GW-REV-002 — Fix Left Menu and Dead Links.md",
     "11 - Development Tasks/Active Tasks/GW-REV-002 — Fix Left Menu and Dead Links.md",
-    "11 - Development Tasks/Review Index - Staff Walkthrough.md.md",
     "11 - Development Tasks/Completed Tasks/GW-REV-007 - Show Names Not Numbers.md.md",
     "11 - Development Tasks/Blocked Tasks/GW-REV-016 - Rules For Closing An Application.md.md",
     "11 - Development Tasks/Blocked Tasks/GW-REV-015 - What To Do Next Box.md.md",
@@ -208,11 +216,7 @@
     "11 - Development Tasks/Blocked Tasks/GW-REV-006 - Date and Time Pickers.md.md",
     "11 - Development Tasks/Completed Tasks/GW-REV-004 - Safer Forms.md.md",
     "11 - Development Tasks/Blocked Tasks/B-001 - Recording Money Before A Payment Plan Exists.mdUntitled.md",
-    "11 - Development Tasks/Blocked Tasks/GW-REV-001 - Remove Database Password From Repo.md.md",
     "11 - Development Tasks/Active Tasks/Untitled",
-    "11 - Development Tasks/Blocked Tasks/B-003 - Nepali Language and Nepali Dates.md.md",
-    "11 - Development Tasks/Blocked Tasks/B-002 - Passport Numbers Visible To Staff.md.md",
-    "11 - Development Tasks/Active Tasks/GW-REV-016 - Rules For Closing An Application.md.md",
     "11 - Development Tasks/Completed Tasks/Interview page",
     "11 - Development Tasks/Blocked Tasks",
     "11 - Development Tasks/Completed Tasks",

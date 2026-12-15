@@ -62,3 +62,5 @@
 
 **Completion rule:** Do not move this task to Completed until implementation, backend verification, frontend verification and the complete scheduling workflow have been tested.
 GW-INT-001 remains active. Demand-first implementation is in the local working tree. Live API and browser acceptance await a reachable development database and frontend.
+
+|GW-REV-017|Applicant Registration and Application Workflow Polish|High|Active - WP7 blocked on existing open applications|[[GW-REV-017 - Applicant Registration and Application Workflow Polish]]|

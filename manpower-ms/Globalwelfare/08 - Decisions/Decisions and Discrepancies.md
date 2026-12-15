@@ -12,6 +12,12 @@
 
 **Decision practice.** For a new decision record its date, owner or approved source, the business rule, affected code and migration impact. The direction of the first two discrepancies requires project-owner confirmation. Graphify's dated report includes inferred links and predates the calendar work.
 
+## 2026-12-14 — One open application per applicant
+
+The GW-REV-017 specification requests one open application per applicant. In progress, waiting and stopped pending settlement are open statuses. Closed applications stay in the applicant history. Applicant status is separate from application status.
+
+The handoff cites D8 as pending owner confirmation. The original D8 wording was unavailable in this vault. Owner sign-off remains required before production rollout. A development database check found one applicant with three open applications. WP7 is paused for a data-resolution decision. The existing records were left intact. The proposed enforcement is at the application level.
+
 ## Source references
 
 [catalogue.ts](<../../api/src/routes/catalogue.ts>) · [resources.ts](<../../api/src/routes/resources.ts>) · [intake.ts](<../../api/src/routes/intake.ts>) · [DATABASE.md](<../../docs/DATABASE.md>) · [Global_Welfare_Final_Logical_ERD_v1.1.md](<../../../Global_Welfare_Final_Logical_ERD_v1.1.md>) · [Global_Welfare_Implementation_Prompt_v1.1.md](<../../../Global_Welfare_Implementation_Prompt_v1.1.md>) · [GRAPH_REPORT.md](<../../../graphify-out/GRAPH_REPORT.md>)
