@@ -46,11 +46,15 @@ export function ApplicationPassportDialog({ applicationId, candidateId, selected
         <label className="block">Passport
           <select className={controlClass} required value={selected} disabled={busy} onChange={event => setSelected(event.target.value)}>
             <option value="">Choose a passport</option>
-            {passports.data.map(passport => <option key={passport.id} value={passport.id}>
+            {passports.data.map(passport => <option key={passport.id} value={passport.id} disabled={passport.status !== 'CURRENT' && passport.id !== selectedId}>
               {passport.isCurrent ? 'Current. ' : ''}Issued {dateOnly(passport.issueDate)}. Ends {dateOnly(passport.expiryDate)}. {statusLabel(passport.status)}
             </option>)}
           </select>
         </label>
+        {!passports.data.some(passport => passport.status === 'CURRENT') && (
+          <p className="text-sm">None of these passports is current and valid. <Link className="underline" to={'/candidates/' + candidateId + '?tab=passports'}>Add the renewed passport</Link> first.</p>
+        )}
+        <p className="caption-5 text-muted">Expired and older passports stay in the history but cannot be used.</p>
         {error && <p role="alert" className="text-danger">{error}</p>}
         <Button type="submit" disabled={busy || !selected}>Save passport</Button>
       </form>

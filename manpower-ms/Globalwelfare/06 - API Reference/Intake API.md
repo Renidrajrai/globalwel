@@ -88,13 +88,23 @@ Create an application attempt and ranked preferences.
 
 **Access** · Authenticated CEO or STAFF.
 
-**JSON body** · `candidateId` (int), `sourceType` (text · trimmed.min(2).max(30).default('DIRECT')), `referralPartnerId` (preprocess((value) => value || null, int · nullable)), `usedPassportId` (preprocess((value) => value || null, int · nullable)), `noPassport` (boolean.default(false)), `currency` (currency), `preferences` (list (see nested validator)).
+**JSON body** · `candidateId` (int), `sourceType` (text · trimmed.min(2).max(30).default('DIRECT')), `referralPartnerId` (preprocess((value) => value || null, int · nullable)), `usedPassportId` (preprocess((value) => value || null, int · nullable)), `noPassport` (boolean.default(false)), `passportRenewalHold` (boolean.default(false)), `currency` (currency), `preferences` (list (see nested validator), each posting once).
 
 **Prisma delegates directly referenced** · `candidate`, `candidatePassport`, `jobPosting`, `application`, `applicationJobPreference`.
 
 **Success envelope** · `201 {data}`.
 
-**Handler restrictions** · 400 Choose either a passport or No passport, not both. 404 Candidate not found. 400 Select a referral partner for a referred application. 400 Passport does not belong to this candidate. 400 One or more selected job postings are not available.
+**Handler restrictions** · 400 Choose a passport, No passport, or the renewal hold. 400 Each job can be chosen only once. 404 Candidate not found. 400 Select a referral partner for a referred application. 409 Already has an open application for the same job (`details.openPostings` lists every matching application). 400 Passport does not belong to this candidate, has expired, or is an older passport. 400 No passport with passport records on file. 400 Renewal hold with no records or with a current passport. 400 Hold not acknowledged. 400 One or more selected job postings are not available. 409 Concurrent change after three serialization retries.
+
+**GW-REV-018** · Runs in a Serializable transaction after locking the candidate row. Hold reasons: "No passport on file" or "Passport renewal required".
+
+## GET `/api/intake/candidates/:id/open-postings`
+
+List postings blocked for a new application and every open application that blocks them.
+
+**Access** · Authenticated CEO or STAFF.
+
+**Success envelope** · `200 {data {blockedPostingIds, openPostings [{jobPostingId, label, applications [{id, applicationCode, status}]}]}}`. 404 Candidate not found. Returns no passport data.
 
 Client files referencing this path · `web/src/pages/IntakePage.tsx`.
 

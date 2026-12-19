@@ -1,3 +1,4 @@
+import { dateInputValue } from '../../lib/dates';
 import { statusLabel } from '../../lib/labels';
 
 import { useEffect, useState, type FormEvent } from 'react';
@@ -72,6 +73,37 @@ type UploadedFile = {
 };
 
 type ErrorMap = Record<string, string>;
+
+type OpenPosting = {
+  jobPostingId: number;
+  label: string;
+  applications: { id: number; applicationCode: string; status: string }[];
+};
+
+function openPostingsFrom(error: unknown): OpenPosting[] | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  const details = error.details as { openPostings?: OpenPosting[] } | undefined;
+  return Array.isArray(details?.openPostings) ? details.openPostings : null;
+}
+
+function ExistingApplicationLinks({ applications }: { applications: OpenPosting['applications'] }) {
+  return (
+    <span className="inline-flex flex-wrap gap-x-2 gap-y-1">
+      {applications.map((application) => (
+        <Link
+          key={application.id}
+          to={`/applications/${application.id}`}
+          target="_blank"
+          rel="noreferrer"
+          onClick={(event) => event.stopPropagation()}
+          className="font-semibold text-primary underline underline-offset-2 hover:text-primary-hover"
+        >
+          {application.applicationCode}
+        </Link>
+      ))}
+    </span>
+  );
+}
 
 const stepLabels = [
   'Find applicant',
@@ -286,6 +318,7 @@ export default function RegisterApplicantPage() {
     useState<UploadedFile | null>(null);
 
   const [passports, setPassports] = useState<Passport[]>([]);
+  const [passportListCandidateId, setPassportListCandidateId] = useState<number | null>(null);
   const [usedPassportId, setUsedPassportId] = useState<number | null>(
     null
   );
@@ -316,6 +349,12 @@ export default function RegisterApplicantPage() {
   const [selectedPostingIds, setSelectedPostingIds] = useState<number[]>(
     []
   );
+  // Postings this applicant already has open applications for (GW-REV-018).
+  const [openPostings, setOpenPostings] = useState<OpenPosting[]>([]);
+  const [openPostingsState, setOpenPostingsState] = useState<{ candidateId: number | null; loading: boolean; error: string | null }>({ candidateId: null, loading: false, error: null });
+  const [openPostingsReload, setOpenPostingsReload] = useState(0);
+  const [duplicateConflict, setDuplicateConflict] = useState<OpenPosting[] | null>(null);
+  const blockedPostings = new Map(openPostings.map((item) => [item.jobPostingId, item.applications]));
 
   // Shared form state
   const [busy, setBusy] = useState(false);
@@ -372,6 +411,7 @@ export default function RegisterApplicantPage() {
   useEffect(() => {
     if (!allowed || !candidate) {
       setPassports([]);
+      setPassportListCandidateId(null);
       return;
     }
 
@@ -387,9 +427,7 @@ export default function RegisterApplicantPage() {
         if (!active) return;
 
         setPassports(response.data);
-        if (!passportChoiceMade) {
-          setUsedPassportId(response.data.find((passport) => passport.isCurrent)?.id ?? null);
-        }
+        setPassportListCandidateId(candidate.id);
       })
       .catch((error: unknown) => {
         if (!active) return;
@@ -407,7 +445,43 @@ export default function RegisterApplicantPage() {
     return () => {
       active = false;
     };
-  }, [allowed, candidate?.id, passportReload, passportChoiceMade]);
+  }, [allowed, candidate?.id, passportReload]);
+
+  useEffect(() => {
+    if (!allowed || !candidate || step !== 4) return;
+
+    let active = true;
+    setOpenPostingsState({ candidateId: null, loading: true, error: null });
+
+    api<{ data: { openPostings: OpenPosting[] } }>(
+      `/intake/candidates/${candidate.id}/open-postings`
+    )
+      .then((response) => {
+        if (!active) return;
+        setOpenPostings(response.data.openPostings);
+        setOpenPostingsState({ candidateId: candidate.id, loading: false, error: null });
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setOpenPostings([]);
+        setOpenPostingsState({
+          candidateId: null,
+          loading: false,
+          error: error instanceof ApiError ? error.message : 'Could not check this applicant’s open applications.',
+        });
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [allowed, candidate?.id, step, openPostingsReload]);
+
+  // Never keep a blocked job in the selection, even if it was chosen before the check finished.
+  useEffect(() => {
+    if (!openPostings.length) return;
+    const blocked = new Set(openPostings.map((item) => item.jobPostingId));
+    setSelectedPostingIds((ids) => ids.some((id) => blocked.has(id)) ? ids.filter((id) => !blocked.has(id)) : ids);
+  }, [openPostings]);
 
   useEffect(() => {
     if (!currency && postings.length) {
@@ -494,8 +568,12 @@ export default function RegisterApplicantPage() {
     setUploadedPassport(null);
 
     setPassports([]);
+    setPassportListCandidateId(null);
     setUsedPassportId(null);
     setPassportChoiceMade(false);
+    setOpenPostings([]);
+    setOpenPostingsState({ candidateId: null, loading: false, error: null });
+    setDuplicateConflict(null);
     setNoPassportConfirmed(false);
 
     setSourceType('DIRECT');
@@ -568,8 +646,9 @@ export default function RegisterApplicantPage() {
         response.data.candidate
       ) {
         setCandidate(response.data.candidate);
-        setUsedPassportId(response.data.passportId ?? null);
-        setPassportChoiceMade(true);
+        setUsedPassportId(null);
+        setPassportChoiceMade(false);
+        setNoPassportConfirmed(false);
       } else {
         setCandidate(null);
         setUsedPassportId(null);
@@ -599,6 +678,7 @@ export default function RegisterApplicantPage() {
     setCandidate(person);
     setUsedPassportId(null);
     setPassportChoiceMade(false);
+    setNoPassportConfirmed(false);
     setUploadedPassport(null);
     setExistingMode(false);
     setStep(3);
@@ -792,7 +872,8 @@ export default function RegisterApplicantPage() {
 
       setUploadedPassport(uploaded);
       setUsedPassportId(response.data.id);
-      setPassportChoiceMade(true);
+      setPassportListCandidateId(null);
+      setNoPassportConfirmed(false);
 
       setAddPassport({
         passportNumber: '',
@@ -822,7 +903,9 @@ export default function RegisterApplicantPage() {
     posting: AvailablePosting,
     checked: boolean
   ) {
+    if (checked && blockedPostings.has(posting.id)) return;
     setMessage(null);
+    setDuplicateConflict(null);
 
     setErrors((current) => {
       const next = { ...current };
@@ -871,6 +954,9 @@ export default function RegisterApplicantPage() {
     ) {
       issues['application.preferences'] =
         'Selected job postings are not available.';
+    } else if (selectedPostingIds.some((id) => blockedPostings.has(id))) {
+      issues['application.preferences'] =
+        'This applicant already has an open application for one of these jobs.';
     }
 
     if (sourceType === 'REFERRED' && !referralPartnerId) {
@@ -883,17 +969,15 @@ export default function RegisterApplicantPage() {
         'Currency must be exactly 3 letters.';
     }
 
-    if (
-      usedPassportId &&
-      !passports.some(
-        (passport) => passport.id === usedPassportId
-      )
-    ) {
-      issues['application.usedPassportId'] =
-        'Choose a passport on file.';
+    if (!passportListReady) {
+      setMessage('Reload the passport list before creating the application.');
+      return;
     }
-
-    if (!usedPassportId && !noPassportConfirmed) {
+    if (!openPostingsReady) {
+      setMessage('Wait for the open application check to finish, or retry it.');
+      return;
+    }
+    if (!selectedPassport && !noPassportConfirmed) {
       issues['application.noPassportConfirmed'] = 'Confirm that this application should be placed on hold.';
     }
 
@@ -906,6 +990,7 @@ export default function RegisterApplicantPage() {
     setBusy(true);
     setMessage(null);
     setErrors({});
+    setDuplicateConflict(null);
 
     try {
       const response = await api<{ data: { id: number } }>(
@@ -919,8 +1004,9 @@ export default function RegisterApplicantPage() {
               sourceType === 'REFERRED'
                 ? Number(referralPartnerId)
                 : null,
-            usedPassportId,
-            noPassport: usedPassportId === null,
+            usedPassportId: selectedPassport?.id ?? null,
+            noPassport: !selectedPassport && passports.length === 0,
+            passportRenewalHold: !selectedPassport && passports.length > 0,
             currency: currency.trim().toUpperCase(),
             preferences: selectedPostingIds.map(
               (jobPostingId, index) => ({
@@ -937,11 +1023,24 @@ export default function RegisterApplicantPage() {
         candidateId: candidate.id,
       });
     } catch (error) {
-      handleFailure(
-        error,
-        'application',
-        'Could not create the application.'
-      );
+      const conflicts = openPostingsFrom(error);
+      if (conflicts) {
+        // Another save got there first. Keep the form, show the existing work and refresh the blocked list.
+        setDuplicateConflict(conflicts);
+        setOpenPostings((current) => [
+          ...current.filter((item) => !conflicts.some((conflict) => conflict.jobPostingId === item.jobPostingId)),
+          ...conflicts,
+        ]);
+        setOpenPostingsReload((value) => value + 1);
+        setMessage('This applicant already has an open application for a selected job. Review the existing application before creating another.');
+        setErrors({});
+      } else {
+        handleFailure(
+          error,
+          'application',
+          'Could not create the application.'
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -1037,7 +1136,7 @@ export default function RegisterApplicantPage() {
     3: {
       title: 'Choose a passport',
       description:
-        candidate && lookup?.found ? 'The passport search found a match. Review which passport to use.' : 'Use a saved passport, add one, or continue without one.',
+        candidate && lookup?.found ? 'The passport search found a match. Review their current passport and history.' : 'Use a saved passport, add one, or continue without one.',
     },
     4: {
       title: 'Create the application',
@@ -1046,9 +1145,15 @@ export default function RegisterApplicantPage() {
     },
   }[step];
 
-  const selectedPassport = passports.find(
-    (passport) => passport.id === usedPassportId
-  );
+  const passportListReady = Boolean(candidate && passportListCandidateId === candidate.id && !passportLoading && !passportLoadError);
+  const today = dateInputValue(new Date());
+  const usablePassports = passportListReady ? passports.filter(passport =>
+    passport.isCurrent && passport.status === 'CURRENT' && passport.expiryDate.slice(0, 10) >= today,
+  ) : [];
+  const selectedPassport = usablePassports.find(passport => passport.id === usedPassportId) ?? usablePassports[0];
+  const passportNeedsRenewal = passportListReady && passports.length > 0 && !selectedPassport;
+  const openPostingsReady = Boolean(candidate && openPostingsState.candidateId === candidate.id && !openPostingsState.loading);
+  const selectablePostings = postings.filter((posting) => !blockedPostings.has(posting.id));
 
   /* ---------------------------------------------------------------------- */
   /*                                MAIN UI                                  */
@@ -1636,7 +1741,7 @@ export default function RegisterApplicantPage() {
                 </h4>
 
                 <p className="mt-1 text-xs text-muted">
-                  Choose one passport for this application.
+                  Only a current, unexpired passport can be used for a new application.
                 </p>
 
                 {passportLoading ? (
@@ -1654,8 +1759,7 @@ export default function RegisterApplicantPage() {
                   </div>
                 ) : (
                   <div className="mt-4 space-y-2">
-                    {/* No passport option */}
-                    <label
+                    {passportListReady && passports.length === 0 && <label
                       className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition ${
                         passportChoiceMade && !usedPassportId
                           ? 'border-primary bg-soft-matcha'
@@ -1680,12 +1784,13 @@ export default function RegisterApplicantPage() {
                           until a passport is available.
                         </span>
                       </span>
-                    </label>
+                    </label>}
+                    {passportNeedsRenewal && <p role="status" className="rounded-lg border border-line bg-bg p-3 body-6">No current valid passport. Use Add another passport to add an updated passport, or continue to review the hold requirements.</p>}
 
                     {/* Existing passports */}
-                    {passports.map((passport) => {
-                      const selected =
-                        usedPassportId === passport.id;
+                    {(passportListReady ? passports : []).map((passport) => {
+                      const usable = usablePassports.some(item => item.id === passport.id);
+                      const selected = selectedPassport?.id === passport.id;
 
                       return (
                         <label
@@ -1700,8 +1805,8 @@ export default function RegisterApplicantPage() {
                             type="radio"
                             name="used-passport"
                             checked={selected}
-                          disabled={busy}
-                            onChange={() => { setUsedPassportId(passport.id); setPassportChoiceMade(true); setNoPassportConfirmed(false); }}
+                            disabled={busy || !usable}
+                            onChange={() => { setUsedPassportId(passport.id); setNoPassportConfirmed(false); }}
                             className="mt-1 accent-primary"
                           />
 
@@ -1713,7 +1818,7 @@ export default function RegisterApplicantPage() {
                                   : 'Historical passport'}
                               </span>
 
-                              <StatusBadge value={passport.status} />
+                              <StatusBadge value={passport.expiryDate.slice(0, 10) < today ? 'EXPIRED' : passport.status} />
 
                               {isCeo &&
                                 passport.passportNumber && (
@@ -1745,7 +1850,7 @@ export default function RegisterApplicantPage() {
                       );
                     })}
 
-                    {!passports.length && (
+                    {passportListReady && !passports.length && (
                       <div className="rounded-lg border border-dashed border-line px-4 py-5 text-center">
                         <p className="text-sm font-medium text-fg">
                           No passports recorded
@@ -1895,7 +2000,7 @@ export default function RegisterApplicantPage() {
               <div className="flex flex-wrap justify-end border-t border-line pt-5">
                 <Button
                   type="button"
-                  disabled={busy || passportLoading}
+                  disabled={busy || !passportListReady}
                   onClick={() => {
                     setMessage(null);
                     setErrors({});
@@ -1935,19 +2040,15 @@ export default function RegisterApplicantPage() {
                   <span className="text-muted">Passport: </span>
 
                   <span className="font-medium text-fg">
-                    {selectedPassport
-                      ? selectedPassport.isCurrent
-                        ? 'Current passport selected'
-                        : 'Historical passport selected'
-                      : 'No passport — application will be on hold'}
+                    {!passportListReady ? 'Passport list unavailable' : selectedPassport ? 'Current valid passport selected' : passportNeedsRenewal ? 'Passport renewal needed' : 'No passport on file'}
                   </span>
                 </div>
-                {!selectedPassport && (
+                {passportListReady && !selectedPassport && (
                   <div className="mt-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-                    <p>No passport selected. This application will be placed on hold until a valid passport is available.</p>
+                    <p>{passportNeedsRenewal ? 'The passports on file are expired or older records, so they cannot be used. The application will be saved as Waiting until the renewed passport is added.' : 'This application will be placed on hold until a current valid passport is available.'}</p>
                     <label className="mt-3 flex items-start gap-2">
                       <input type="checkbox" checked={noPassportConfirmed} onChange={(event) => setNoPassportConfirmed(event.target.checked)} className="mt-1 accent-primary" />
-                      <span>I confirm that this applicant has no passport selected and the application should be placed on hold.</span>
+                      <span>{passportNeedsRenewal ? 'I understand that this applicant needs a current valid passport and the application must be placed on hold.' : 'I confirm that no passport is on file and the application should be placed on hold.'}</span>
                     </label>
                     <FieldError value={errors['application.noPassportConfirmed']} />
                   </div>
@@ -2075,6 +2176,53 @@ export default function RegisterApplicantPage() {
                   }
                 />
 
+                {openPostingsState.loading && (
+                  <p className="mt-4 text-sm text-muted" role="status">Checking this applicant’s open applications…</p>
+                )}
+
+                {openPostingsState.error && (
+                  <div className="mt-4">
+                    <ErrorState
+                      message={openPostingsState.error}
+                      retry={() => setOpenPostingsReload((value) => value + 1)}
+                    />
+                  </div>
+                )}
+
+                {openPostingsReady && openPostings.length > 0 && (
+                  <div className="mt-4 rounded-xl border border-line bg-bg p-4 text-sm leading-6">
+                    <p className="font-semibold text-fg">This applicant already has open applications</p>
+                    <p className="mt-1 text-xs text-muted">A job with an open application cannot be chosen again until that application is closed. Other jobs can still be chosen.</p>
+                    <ul className="mt-2 space-y-1">
+                      {openPostings.map((item) => (
+                        <li key={item.jobPostingId}>
+                          <span className="text-fg">{item.label}</span>
+                          <span className="text-muted">: </span>
+                          <ExistingApplicationLinks applications={item.applications} />
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {duplicateConflict && (
+                  <div role="alert" className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
+                    <p className="font-semibold">Already applied</p>
+                    <p>Someone saved an application for this job while you were working. Your other choices are kept. Review the existing application:</p>
+                    <ul className="mt-2 space-y-1">
+                      {duplicateConflict.map((item) => (
+                        <li key={item.jobPostingId}>{item.label}: <ExistingApplicationLinks applications={item.applications} /></li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {openPostingsReady && postings.length > 0 && !selectablePostings.length && (
+                  <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
+                    This applicant already has an open application for every available job. Open the existing application above, or wait until another job becomes available.
+                  </div>
+                )}
+
                 {/* Selected preference count */}
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-semibold text-fg">
@@ -2094,20 +2242,24 @@ export default function RegisterApplicantPage() {
 
                     const preference =
                       selectedPostingIds.indexOf(posting.id) + 1;
+                    const existing = blockedPostings.get(posting.id);
 
                     return (
                       <label
                         key={posting.id}
-                        className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 transition ${
-                          selected
-                            ? 'border-primary bg-soft-matcha'
-                            : 'border-transparent bg-bg hover:border-line'
+                        className={`flex items-start gap-3 rounded-lg border p-3 transition ${
+                          existing
+                            ? 'cursor-not-allowed border-transparent bg-surface opacity-80'
+                            : selected
+                              ? 'cursor-pointer border-primary bg-soft-matcha'
+                              : 'cursor-pointer border-transparent bg-bg hover:border-line'
                         }`}
                       >
                         <input
                           type="checkbox"
                           className="mt-1 h-4 w-4 shrink-0 accent-primary"
-                          checked={selected}
+                          disabled={Boolean(existing) || !openPostingsReady}
+                          checked={selected && !existing}
                           onChange={(event) =>
                             togglePosting(
                               posting,
@@ -2127,7 +2279,19 @@ export default function RegisterApplicantPage() {
                             {posting.currency}{' '}
                             {posting.standardAmount}
                           </span>
+
+                          {existing && (
+                            <span className="mt-1 block text-xs text-muted">
+                              Open application: <ExistingApplicationLinks applications={existing} />
+                            </span>
+                          )}
                         </span>
+
+                        {existing && (
+                          <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">
+                            Already applied
+                          </span>
+                        )}
 
                         {selected && (
                           <span className="shrink-0 rounded-full bg-primary px-2.5 py-1 text-xs font-semibold text-white">
@@ -2219,7 +2383,7 @@ export default function RegisterApplicantPage() {
               {/* Final action */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
                 <p className="max-w-sm text-xs leading-5 text-muted">
-                  {selectedPostingIds.length ? 'Review the applicant, passport and job choices before creating the application.' : 'Choose at least one job to continue.'}
+                  {!openPostingsReady ? 'Checking open applications before you can save.' : !selectablePostings.length ? 'There is no job this applicant can apply for right now.' : selectedPostingIds.length ? (passportNeedsRenewal ? 'The application will be saved as Waiting until the renewed passport is added.' : 'Review the applicant, passport and job choices before creating the application.') : 'Choose at least one job to continue.'}
                 </p>
 
                 <Button
@@ -2227,7 +2391,11 @@ export default function RegisterApplicantPage() {
                   disabled={
                     busy ||
                     catalogueLoading ||
-                    !selectedPostingIds.length
+                    !passportListReady ||
+                    !openPostingsReady ||
+                    (!selectedPassport && !noPassportConfirmed) ||
+                    !selectedPostingIds.length ||
+                    selectedPostingIds.some((id) => blockedPostings.has(id))
                   }
                 >
                   {busy

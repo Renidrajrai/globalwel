@@ -6,11 +6,12 @@ import { controlClass, Dialog } from '../shared/pageLayout';
 import { errorText } from '../shared/displayValues';
 import { centsOf } from './paymentAmounts';
 
-type SettlementDraftLine = { deductionType: string; description: string; retainedAmount: string };
+// companyExpenseId is carried through unchanged so editing a draft keeps a line's link to its expense.
+type SettlementDraftLine = { companyExpenseId?: number | null; deductionType: string; description: string; retainedAmount: string };
 
 export function SettlementDraftDialog({ applicationId, currency, received, settlement, onClose }: { applicationId: string; currency: string; received: string; settlement?: any; onClose: (saved?: boolean) => void }): JSX.Element {
   const [reason, setReason] = useState(settlement?.reason ?? '');
-  const [lines, setLines] = useState<SettlementDraftLine[]>((settlement?.lines ?? []).map((line: any) => ({ deductionType: line.deductionType, description: line.description, retainedAmount: String(line.retainedAmount) })));
+  const [lines, setLines] = useState<SettlementDraftLine[]>((settlement?.lines ?? []).map((line: any) => ({ companyExpenseId: line.companyExpenseId ?? null, deductionType: line.deductionType, description: line.description, retainedAmount: String(line.retainedAmount) })));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const deductions = lines.reduce((total, line) => total + centsOf(line.retainedAmount), 0);
@@ -20,7 +21,7 @@ export function SettlementDraftDialog({ applicationId, currency, received, settl
   async function save() {
     setBusy(true); setError('');
     try {
-      const body = { ...(settlement ? {} : { applicationId: Number(applicationId), currency }), reason: reason.trim(), lines: lines.map((line) => ({ deductionType: line.deductionType.trim(), description: line.description.trim(), retainedAmount: Number(line.retainedAmount) })) };
+      const body = { ...(settlement ? {} : { applicationId: Number(applicationId), currency }), reason: reason.trim(), lines: lines.map((line) => ({ companyExpenseId: line.companyExpenseId ?? null, deductionType: line.deductionType.trim(), description: line.description.trim(), retainedAmount: Number(line.retainedAmount) })) };
       await api(settlement ? `/finance/settlements/${settlement.id}` : '/finance/settlements', { method: settlement ? 'PUT' : 'POST', body });
       onClose(true);
     } catch (err) { setError(errorText(err)); }

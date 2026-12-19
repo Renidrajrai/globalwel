@@ -1,5 +1,5 @@
 export class HttpError extends Error {
-  constructor(public status: number, message: string, public fields?: Record<string, string>) {
+  constructor(public status: number, message: string, public fields?: Record<string, string>, public details?: unknown) {
     super(message);
   }
 }

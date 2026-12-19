@@ -9,18 +9,20 @@ export class ApiError extends Error {
   status: number;
   fields?: Record<string, string>;
   requestId?: string;
-  constructor(status: number, message: string, fields?: Record<string, string>, requestId?: string) {
+  details?: unknown;
+  constructor(status: number, message: string, fields?: Record<string, string>, requestId?: string, details?: unknown) {
     super(message);
     this.status = status;
     this.fields = fields;
     this.requestId = requestId;
+    this.details = details;
   }
 }
 
 async function errorFrom(response: Response): Promise<ApiError> {
   if (response.status === 401 && csrf && location.pathname !== '/login') window.dispatchEvent(new Event('session-expired'));
   const data = await response.json().catch(() => null);
-  return new ApiError(response.status, data?.error ?? 'Something went wrong. Try again.', data?.fields, data?.requestId);
+  return new ApiError(response.status, data?.error ?? 'Something went wrong. Try again.', data?.fields, data?.requestId, data?.details);
 }
 
 export async function api<T>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {

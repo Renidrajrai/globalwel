@@ -18,7 +18,7 @@ import { DeploymentDialog, travelProgress } from './ApplicationTravelDialog';
 import { PaymentDialog, paymentTargets } from '../finance/RecordPaymentDialog';
 import { SettlementDraftDialog } from '../finance/RefundCalculationDialog';
 import { ChargeStatusDialog, InstallmentTriggerDialog } from '../finance/PaymentPartActions';
-import { centsOf } from '../finance/paymentAmounts';
+import { centsOf, commissionNeedsReview, commissionPaidCents, installmentPaidCents, paymentProgress } from '../finance/paymentAmounts';
 
 export function ApplicationDetailPage(): JSX.Element {
   const { can } = useAuth();
@@ -446,13 +446,14 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                   <summary className="list-none cursor-pointer px-4 py-4 text-sm font-semibold text-fg [&::-webkit-details-marker]:hidden">Installments ({installments.length})</summary>
                   <div className="border-t border-line p-3">
                     {installments.length ? (
-                      <DataTable headers={['Milestone', 'Amount', 'Due date', 'Status', 'Action']} minWidth="min-w-[40rem]">
+                      <DataTable headers={['Milestone', 'Amount', 'Due date', 'Milestone status', 'Payment', 'Action']} minWidth="min-w-[44rem]">
                         {installments.map((item: any) => (
                           <tr key={item.id} className="border-t border-line">
                             <td className="body-6 p-3"><p className="font-medium text-fg">{item.milestoneNameSnapshot}</p><p className="mt-1 text-xs text-muted">{item.triggerEventSnapshot || 'No trigger specified'} · {item.percentageSnapshot}%</p></td>
                             <td className="body-6 p-3"><Money amount={item.amountDue} currency={data.currency} /></td>
                             <td className="body-6 p-3">{dateOnly(item.dueDate)}</td>
                             <td className="body-6 p-3"><StatusBadge value={item.status} /></td>
+                            <td className="body-6 p-3">{(() => { const p = paymentProgress(item.amountDue, installmentPaidCents(item)); return <span className={p.tone}>{p.label}</span>; })()}</td>
                             <td className="body-6 p-3">{item.triggeredAt ? <span className="text-xs text-muted">Triggered</span> : <InstallmentTriggerDialog installment={item} onSaved={reload} />}</td>
                           </tr>
                         ))}
@@ -575,7 +576,8 @@ function ApplicationDetail({ id, workspace = false }: { id: string; workspace?: 
                               <div><p className="text-xs text-muted">Agreed agent payment</p><p className="mt-1 text-lg font-semibold text-fg"><Money amount={data.commission.agreedAmount} currency={data.commission.currency} /></p></div>
                               <StatusBadge value={data.commission.status} />
                             </div>
-                            <Button size="sm" onClick={() => setCommissionPaymentOpen(true)}>Record agent payment payment</Button>
+                            <div className="flex flex-wrap gap-6 text-sm"><div><p className="text-xs text-muted">Paid</p><Money amount={(commissionPaidCents(data.commission) / 100).toFixed(2)} currency={data.commission.currency} /></div><div><p className="text-xs text-muted">Remaining</p>{commissionNeedsReview(data.commission) ? <span className="text-danger">Review required: payouts in another currency or above the agreed amount</span> : <Money amount={(Math.max(centsOf(data.commission.agreedAmount) - commissionPaidCents(data.commission), 0) / 100).toFixed(2)} currency={data.commission.currency} />}</div></div>
+                            <Button size="sm" onClick={() => setCommissionPaymentOpen(true)}>Record agent payment</Button>
                             {(data.commission.payments ?? []).length > 0 && (
                               <DataTable headers={['Paid', 'Amount', 'Method', 'Reference']}>
                                 {data.commission.payments.map((payment: any) => (

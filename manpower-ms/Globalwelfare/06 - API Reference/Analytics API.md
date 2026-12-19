@@ -18,7 +18,7 @@ Handler in `api/src/routes/finance.ts`, line 479.
 
 ## GET `/api/analytics/search`
 
-Search across operational entities with role-specific projections.
+Search across operational entities with role-specific projections. Application results show the full passport number only to the CEO; Staff receive `•••` and the last three characters (B-002).
 
 **Access** · Authenticated CEO or STAFF.
 

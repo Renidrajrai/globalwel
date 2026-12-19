@@ -64,3 +64,14 @@
 GW-INT-001 remains active. Demand-first implementation is in the local working tree. Live API and browser acceptance await a reachable development database and frontend.
 
 |GW-REV-017|Applicant Registration and Application Workflow Polish|High|Active - WP7 blocked on existing open applications|[[GW-REV-017 - Applicant Registration and Application Workflow Polish]]|
+
+
+# Backlog update — GW-REV-018
+
+Add this row to `11 - Development Tasks/00 - Backlog.md.md` under the active/ready section:
+
+|GW-REV-018|Passport Selection, Same-Posting Duplicate Guard and Applicant UI Polish|High|Active - WP1–WP7 verified locally 18 Dec 2026; awaiting owner review|[[GW-REV-018 — Passport Selection, Same-Posting Duplicate Guard and Applicant UI Polish]]|
+
+Keep GW-REV-017 in the backlog only as a historical/active task for its already completed work, but update its WP7 status to **Superseded by GW-REV-018 per-posting rule**. Do not leave the old one-open-application-per-candidate rule labelled as the current business rule.
+
+Do not mark GW-REV-018 completed or move it to Completed during setup. No implementation has been authorised yet.

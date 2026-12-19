@@ -7,13 +7,39 @@ import { requireCeo, requireRole } from '../auth/middleware';
 import { HttpError } from '../lib/http';
 import { A, actorId, h, idOf, parse, serialize } from '../lib/routeKit';
 import { addDays,todayKathmandu,isRealDate, toDateOnly } from '../lib/dates';
-import { passportHmac, normalizePassport, looksLikePassport, decryptPassport } from '../lib/passport';
+import { passportHmac, normalizePassport, looksLikePassport, decryptPassport, maskPassport } from '../lib/passport';
 import { candidateSearchWhere } from '../lib/candidateSearch';
 
 export const financeRouter = Router();
 const int = z.coerce.number().int().positive();
 const money = z.coerce.number().nonnegative();
 const positiveMoney = z.coerce.number().positive();
+// New payouts and expenses must be real amounts that fit the DECIMAL(14,2) columns exactly.
+const positiveCents = positiveMoney.refine((value) => {
+  const amount = new Prisma.Decimal(String(value));
+  return amount.decimalPlaces() <= 2 && amount.lte('999999999999.99');
+}, 'Enter a positive amount with at most two decimal places.');
+const optionalId = z.preprocess((value) => value === '' || value === undefined ? null : value, int.nullable());
+const settlementLine = z.object({
+  companyExpenseId: optionalId.optional(),
+  deductionType: z.string().trim().min(2).max(50),
+  description: z.string().trim().min(3).max(500),
+  retainedAmount: money,
+});
+
+// A deduction line may point at the company expense it recovers. The expense must belong to the
+// same application and use the settlement currency. Runs before any line is written or deleted.
+async function checkSettlementExpenses(tx: Prisma.TransactionClient, applicationId: number, currency: string, lines: { companyExpenseId?: number | null }[]) {
+  const ids = [...new Set(lines.map((line) => line.companyExpenseId).filter((id): id is number => id != null))];
+  if (!ids.length) return;
+  const expenses = await tx.companyExpense.findMany({ where: { id: { in: ids } }, select: { id: true, applicationId: true, currency: true } });
+  for (const id of ids) {
+    const expense = expenses.find((item) => item.id === id);
+    if (!expense) throw new HttpError(400, 'A linked company expense was not found.', { companyExpenseId: 'Not found.' });
+    if (expense.applicationId !== applicationId) throw new HttpError(400, 'A linked company expense belongs to a different application.', { companyExpenseId: 'Different application.' });
+    if (expense.currency !== currency) throw new HttpError(400, 'A linked company expense uses a different currency.', { companyExpenseId: 'Different currency.' });
+  }
+}
 const currency = z.string().trim().length(3).transform((value) => value.toUpperCase());
 const date = z.string().refine(isRealDate, 'Enter a valid date.');
 const timestamp = z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'Enter a valid date and time.');
@@ -22,7 +48,7 @@ const sum = (values: Prisma.Decimal[]) => values.reduce((total, value) => total.
 
 financeRouter.use(requireRole('CEO', 'STAFF'));
 
-financeRouter.post('/payment-plan-templates/:id/activate', h(async (req, res) => {
+financeRouter.post('/payment-plan-templates/:id/activate', requireCeo, h(async (req, res) => {
   const templateId = idOf(req.params.id);
   const template = await prisma.paymentPlanTemplate.findUnique({ where: { id: templateId }, include: { stages: true } });
   if (!template) throw new HttpError(404, 'Payment plan template not found.');
@@ -53,7 +79,7 @@ financeRouter.post('/applications/:id/payment-plan', h(async (req, res) => {
     },
     include: { stages: { orderBy: { sequenceNumber: 'asc' } } },
   });
-  if (templates.length !== 1) throw new HttpError(409, templates.length ? 'More than one active plan matches this agreed amount. Choose one explicitly.' : 'No payment plan fits this price. Ask the CEO to set one up.');
+  if (templates.length !== 1) throw new HttpError(409, templates.length ? 'More than one active payment plan matches this price. Ask the CEO to review the payment plan ranges.' : 'No payment plan fits this price. Ask the CEO to set one up.');
   const stages = templates[0]!.stages;
   if (!stages.length || !sum(stages.map((stage) => stage.percentage)).eq(100))
     throw new HttpError(409, 'The matching payment plan does not total 100 percent.');
@@ -231,18 +257,14 @@ financeRouter.post('/settlements', requireCeo, h(async (req, res) => {
     applicationId: int,
     reason: z.string().trim().min(3).max(1000),
     currency,
-    lines: z.array(z.object({
-      companyExpenseId: z.preprocess((value) => value || null, int.nullable()),
-      deductionType: z.string().trim().min(2).max(50),
-      description: z.string().trim().min(3).max(500),
-      retainedAmount: money,
-    })).max(50).default([]),
+    lines: z.array(settlementLine).max(50).default([]),
   }), req.body);
   const settlement = await prisma.$transaction(async (tx) => {
     const application = await tx.application.findUnique({ where: { id: body.applicationId }, select: { id: true, currency: true } });
     if (!application) throw new HttpError(404, 'Application not found.');
     if (application.currency !== body.currency) throw new HttpError(400, 'Settlement currency must match the application.');
     if (await tx.applicationSettlement.findUnique({ where: { applicationId: body.applicationId }, select: { id: true } })) throw new HttpError(409, 'A settlement already exists for this application.');
+    await checkSettlementExpenses(tx, body.applicationId, body.currency, body.lines);
     const payments = await tx.candidatePayment.findMany({ where: { applicationId: body.applicationId }, select: { amountReceived: true, currency: true } });
     if (payments.some((payment) => payment.currency !== body.currency)) throw new HttpError(409, 'Payment history contains a different currency; settlement needs review.');
     const received = sum(payments.map((payment) => payment.amountReceived));
@@ -253,7 +275,7 @@ financeRouter.post('/settlements', requireCeo, h(async (req, res) => {
       applicationId: body.applicationId, reason: body.reason, currency: body.currency,
       totalReceivedSnapshot: received, totalDeductions: deductions, refundDue, recordedById: actorId(req),
       lines: { create: body.lines.map((line) => ({
-        deductionType: line.deductionType, description: line.description, retainedAmount: line.retainedAmount, currency: body.currency,
+        companyExpenseId: line.companyExpenseId ?? null, deductionType: line.deductionType, description: line.description, retainedAmount: line.retainedAmount, currency: body.currency,
       })) },
     } });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -264,7 +286,8 @@ financeRouter.post('/settlements', requireCeo, h(async (req, res) => {
 financeRouter.put('/settlements/:id', requireCeo, h(async (req, res) => {
   const body = parse(z.object({
     reason: z.string().trim().min(3).max(1000),
-    lines: z.array(z.object({ deductionType: z.string().trim().min(2).max(50), description: z.string().trim().min(3).max(500), retainedAmount: money })).max(50),
+    // Replaces every line: a line sent without companyExpenseId is saved unlinked.
+    lines: z.array(settlementLine).max(50),
   }), req.body);
   const id = idOf(req.params.id);
   const settlement = await prisma.$transaction(async (tx) => {
@@ -277,10 +300,11 @@ financeRouter.put('/settlements/:id', requireCeo, h(async (req, res) => {
     const deductions = sum(body.lines.map((line) => dec(line.retainedAmount)));
     const refundDue = received.minus(deductions);
     if (refundDue.lt(0)) throw new HttpError(400, 'Deductions cannot exceed the amount received.');
+    await checkSettlementExpenses(tx, existing.applicationId, existing.currency, body.lines);
     await tx.settlementLine.deleteMany({ where: { settlementId: id } });
     return tx.applicationSettlement.update({ where: { id }, data: {
       reason: body.reason, totalReceivedSnapshot: received, totalDeductions: deductions, refundDue, calculatedAt: new Date(),
-      lines: { create: body.lines.map((line) => ({ ...line, currency: existing.currency })) },
+      lines: { create: body.lines.map((line) => ({ ...line, companyExpenseId: line.companyExpenseId ?? null, currency: existing.currency })) },
     }, include: { lines: true } });
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   await A(req, 'SETTLEMENT_DRAFT_UPDATED', 'application_settlement', id);
@@ -355,7 +379,7 @@ financeRouter.post('/commissions', requireCeo, h(async (req, res) => {
 
 financeRouter.post('/commissions/:id/payments', requireCeo, h(async (req, res) => {
   const body = parse(z.object({
-    amountPaid: money,
+    amountPaid: positiveCents,
     currency,
     paymentMethod: z.string().trim().max(50).nullish(),
     transactionReference: z.string().trim().max(100).nullish(),
@@ -383,7 +407,7 @@ financeRouter.post('/company-expenses', requireCeo, h(async (req, res) => {
     expenseCategoryId: int,
     description: z.string().trim().min(3).max(500),
     payee: z.string().trim().max(200).nullish(),
-    amount: money,
+    amount: positiveCents,
     currency,
     expenseDate: date,
     expenseFrequency: z.string().trim().max(50).nullish(),
@@ -409,6 +433,29 @@ financeRouter.post('/company-expenses', requireCeo, h(async (req, res) => {
   } });
   await A(req, 'COMPANY_EXPENSE_RECORDED', 'company_expense', expense.id);
   res.status(201).json({ data: serialize(expense) });
+}));
+
+// Record the payment of an existing expense (for example a supplier paid after the bill was entered).
+// Only payment details change; amount, category and application stay as recorded.
+financeRouter.patch('/company-expenses/:id', requireCeo, h(async (req, res) => {
+  const body = parse(z.object({
+    paymentStatus: z.string().trim().min(2).max(50),
+    paidAt: z.preprocess((value) => value || null, date.nullable()),
+    paymentMethod: z.string().trim().max(50).nullish(),
+    reference: z.string().trim().max(100).nullish(),
+    receiptFileId: z.preprocess((value) => value || null, int.nullable()),
+  }), req.body);
+  const id = idOf(req.params.id);
+  if (!await prisma.companyExpense.findUnique({ where: { id }, select: { id: true } })) throw new HttpError(404, 'Company expense not found.');
+  const expense = await prisma.companyExpense.update({ where: { id }, data: {
+    paymentStatus: body.paymentStatus,
+    paidAt: body.paidAt ? toDateOnly(body.paidAt) : null,
+    paymentMethod: body.paymentMethod ?? null,
+    reference: body.reference ?? null,
+    receiptFileId: body.receiptFileId,
+  } });
+  await A(req, 'COMPANY_EXPENSE_PAYMENT_UPDATED', 'company_expense', id);
+  res.json({ data: serialize(expense) });
 }));
 
 financeRouter.get('/application/:id', h(async (req, res) => {
@@ -479,7 +526,8 @@ financeRouter.get('/overview', requireCeo, h(async (_req, res) => {
 export const analyticsRouter = Router();
 analyticsRouter.get('/attention', requireRole('CEO','STAFF'), h(async (req,res)=>{
   const today=todayKathmandu();
-  const missing={status:'ON_HOLD',usedPassportId:null,holdReason:'No passport on file'};
+  // Renewal holds (GW-REV-018) wait for a passport just like applications with none on file.
+  const missing={status:'ON_HOLD',usedPassportId:null,holdReason:{in:['No passport on file','Passport renewal required']}};
   const passport={isCurrent:true,expiryDate:{gte:toDateOnly(today),lte:toDateOnly(addDays(today,90))}};
   const document={isCurrent:true,expiryDate:{lte:toDateOnly(addDays(today,30))}};
   const interview={scheduledAt:{gte:new Date(today+'T00:00:00+05:45'),lt:new Date(addDays(today,1)+'T00:00:00+05:45')}};
@@ -549,6 +597,12 @@ analyticsRouter.get('/search', requireRole('CEO', 'STAFF'), h(async (req, res) =
       ? prisma.user.findMany({ where: { OR: [{ fullName: contains(q) }, { email: contains(q) }] }, orderBy: { id: 'desc' }, take: 5, select: { id: true, fullName: true, email: true } })
       : Promise.resolve([] as { id: number; fullName: string; email: string }[]),
   ]);
+  // B-002: only the CEO sees full passport numbers; Staff see the last three characters.
+  const isCeo = req.auth!.user.role === 'CEO';
+  const passportForViewer = (cipher: string | undefined) => {
+    const number = cipher ? decryptPassport(cipher) : null;
+    return number && !isCeo ? maskPassport(number) : number;
+  };
   res.json({ data: {
     applications: applications.map((app) => {
       const preferredLink = app.preferences.map((preference) => preference.jobPosting.demand.link)
@@ -557,7 +611,7 @@ analyticsRouter.get('/search', requireRole('CEO', 'STAFF'), h(async (req, res) =
       return {
         id: app.id, applicationCode: app.applicationCode, status: app.status,
         candidateName: `${app.candidate.firstName} ${app.candidate.lastName}`.trim(),
-        passportNumber: app.usedPassport ? decryptPassport(app.usedPassport.passportNumberCipher) : app.candidate.passports[0] ? decryptPassport(app.candidate.passports[0].passportNumberCipher) : null,
+        passportNumber: passportForViewer(app.usedPassport?.passportNumberCipher ?? app.candidate.passports[0]?.passportNumberCipher),
         agencyName: link?.agency.name ?? null,
         companyName: link?.company.name ?? null,
       };

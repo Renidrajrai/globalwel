@@ -2,6 +2,8 @@
 
 **Verified implementation.** The generic /api/resource/:name router looks up the registry entry, applies its read/write roles, filters incoming fields and coerces declared integer and boolean fields. GET supports individual and paginated collection reads. POST creates and PATCH updates. A missing write role produces 403. Resource guards and dedicated workflow guards must both be considered when reviewing access. These are registry permissions; endpoint-specific checks and database constraints still apply. See [[Resource API]].
 
+**Finance records (GW-FIN-001 WP1, 18 Dec 2026).** Receipts, settlements, settlement lines, refunds, commissions, commission payouts and company expenses are read-only here. They change only through the dedicated [[Finance API]] routes. Payment-plan templates and stages are CEO-only settings. The router refuses, with 400, a template `status` other than `DRAFT` or `ARCHIVED` (activation uses the dedicated route); with 409, any stage create or update on an `ACTIVE` template (return it to draft first); a change to a stage's `paymentPlanTemplateId`, and an application's `selectedJobPostingId`, `priceVersionId`, `agreedBaseAmount` or `agreedTotalSnapshot` (set only by selecting the final job).
+
 | Resource | Prisma delegate | Read | Write | Filters | Create fields | Update fields |
 | --- | --- | --- | --- | --- | --- | --- |
 | `countries` | `country` | CEO, STAFF | CEO, STAFF | active | name, iso2, iso3, active | same as create |
@@ -17,27 +19,27 @@
 | `candidates` | `candidate` | CEO, STAFF | CEO, STAFF | status | candidateCode, firstName, lastName, dateOfBirth, phone, email, address, status | same as create |
 | `candidate-passports` | `candidatePassport` | CEO, STAFF | — | candidateId, isCurrent | — | — |
 | `candidate-documents` | `candidateDocument` | CEO, STAFF | — | candidateId, documentType, isCurrent | — | — |
-| `applications` | `application` | CEO, STAFF | CEO, STAFF | candidateId, referralPartnerId, selectedJobPostingId, status | candidateId, referralPartnerId, usedPassportId, selectedJobPostingId, priceVersionId, applicationCode, sourceType, status, holdReason, agreedBaseAmount, agreedTotalSnapshot, currency, appliedAt, closedAt | status, holdReason, closedAt |
+| `applications` | `application` | CEO, STAFF | CEO, STAFF | candidateId, referralPartnerId, selectedJobPostingId, status, sourceType | candidateId, referralPartnerId, usedPassportId, applicationCode, sourceType, holdReason, currency, appliedAt (price fields refused; status/closedAt refused with 403) | none (status/closedAt refused with 403) |
 | `preferences` | `applicationJobPreference` | CEO, STAFF | CEO, STAFF | applicationId, jobPostingId | applicationId, jobPostingId, preferenceOrder, outcome | same as create |
 | `application-documents` | `applicationDocument` | CEO, STAFF | — | applicationId, documentType, isCurrent | — | — |
 | `timeline-events` | `applicationTimelineEvent` | CEO, STAFF | — | applicationId, eventType | — | — |
 | `interviews` | `applicationInterview` | CEO, STAFF | CEO, STAFF | applicationId, jobPostingId | applicationId, jobPostingId, roundType, scheduledAt, completedAt, result, notes, recordedById | same as create |
 | `deployment` | `applicationDeployment` | CEO, STAFF | CEO, STAFF | status | applicationId, status, sentToCompanyAt, sentTo, departedNepalAt, flightReference, arrivedAt, joinedCompanyAt, notes, updatedById | same as create |
-| `payment-plan-templates` | `paymentPlanTemplate` | CEO, STAFF | CEO, STAFF | status | name, minTotalAmount, maxTotalAmount, currency, status | same as create |
-| `payment-plan-stages` | `paymentPlanStage` | CEO, STAFF | CEO, STAFF | paymentPlanTemplateId | paymentPlanTemplateId, sequenceNumber, milestoneName, triggerEvent, percentage | same as create |
+| `payment-plan-templates` | `paymentPlanTemplate` | CEO, STAFF | CEO | status | name, minTotalAmount, maxTotalAmount, currency, status (`DRAFT` or `ARCHIVED`) | same as create |
+| `payment-plan-stages` | `paymentPlanStage` | CEO, STAFF | CEO | paymentPlanTemplateId | paymentPlanTemplateId, sequenceNumber, milestoneName, triggerEvent, percentage | sequenceNumber, milestoneName, triggerEvent, percentage |
 | `application-payment-plans` | `applicationPaymentPlan` | CEO, STAFF | — | applicationId | — | — |
 | `installments` | `applicationInstallment` | CEO, STAFF | — | status | — | — |
-| `candidate-payments` | `candidatePayment` | CEO, STAFF | CEO, STAFF | applicationId, currency | applicationId, amountReceived, currency, paymentMethod, transactionReference, receivedAt, receivedById, receiptFileId | same as create |
+| `candidate-payments` | `candidatePayment` | CEO, STAFF | — | applicationId, currency | — | — |
 | `payment-allocations` | `paymentAllocation` | CEO, STAFF | — | candidatePaymentId, installmentId, additionalChargeId | — | — |
 | `application-price-components` | `applicationPriceComponent` | CEO, STAFF | — | applicationId | — | — |
 | `additional-charges` | `applicationAdditionalCharge` | CEO, STAFF | — | applicationId, status | — | — |
-| `settlements` | `applicationSettlement` | CEO | CEO | applicationId, status | applicationId, reason, totalReceivedSnapshot, totalDeductions, refundDue, currency, status, calculatedAt, recordedById | same as create |
-| `settlement-lines` | `settlementLine` | CEO | CEO | settlementId | settlementId, companyExpenseId, deductionType, description, retainedAmount, currency | same as create |
-| `refund-payments` | `refundPayment` | CEO | CEO | settlementId | settlementId, amountRefunded, currency, paymentMethod, transactionReference, refundedAt, paidById, receiptFileId | same as create |
-| `partner-commissions` | `partnerCommission` | CEO | CEO | applicationId, referralPartnerId, status | applicationId, referralPartnerId, agreedAmount, currency, status, notes, setAt | same as create |
-| `commission-payments` | `commissionPayment` | CEO | CEO | commissionId | commissionId, amountPaid, currency, paymentMethod, transactionReference, paidAt, paidById | same as create |
+| `settlements` | `applicationSettlement` | CEO | — | applicationId, status | — | — |
+| `settlement-lines` | `settlementLine` | CEO | — | settlementId | — | — |
+| `refund-payments` | `refundPayment` | CEO | — | settlementId | — | — |
+| `partner-commissions` | `partnerCommission` | CEO | — | applicationId, referralPartnerId, status | — | — |
+| `commission-payments` | `commissionPayment` | CEO | — | commissionId | — | — |
 | `expense-categories` | `expenseCategory` | CEO, STAFF | CEO | parentCategoryId, scope, active | parentCategoryId, name, scope, description, active | same as create |
-| `company-expenses` | `companyExpense` | CEO | CEO | applicationId, expenseCategoryId, paymentStatus | applicationId, expenseCategoryId, description, payee, amount, currency, expenseDate, expenseFrequency, paymentStatus, paidAt, paymentMethod, reference, receiptFileId, recordedById | same as create |
+| `company-expenses` | `companyExpense` | CEO | — | applicationId, expenseCategoryId, paymentStatus | — | — |
 | `files` | `storedFile` | CEO, STAFF | — | — | — | — |
 | `audit-logs` | `auditLog` | CEO | — | userId, entityType | — | — |
 

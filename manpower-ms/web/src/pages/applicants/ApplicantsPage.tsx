@@ -19,8 +19,9 @@ export function CandidatesPage(): JSX.Element {
         resource: 'candidates',
         responsive: true,
         wideSearch: true,
+        largeSearch: true,
         preserveQuery: true,
-        searchPlaceholder: 'Search code, name or phone',
+        searchPlaceholder: 'Search by applicant code, name or phone',
         filters: [{ key: 'status', label: 'Status', type: 'select', options: CANDIDATE_STATUSES.map((value) => ({ value, label: statusLabel(value) })) }],
         columns: [
           { header: 'Applicant', cell: (row: any) => <div><span className="title-4">{candidateName(row)}</span><span className="caption-5 mt-1 block text-muted">{row.candidateCode}</span></div> },

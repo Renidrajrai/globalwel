@@ -12,6 +12,7 @@ import {
   passportNumberProblem, passportStatus, PASSPORT_KEY_VERSION,
 } from '../lib/passport';
 import { availablePostingWhere, resolvePostingPrice } from '../lib/catalogueRules';
+import { CLOSED_APPLICATION_STATUSES, openPostingsForCandidate } from '../lib/applicationRules';
 
 export const intakeRouter = Router();
 const ROLES = ['CEO', 'STAFF'] as const;
@@ -174,6 +175,7 @@ const applicationBody = z.object({
   referralPartnerId: z.preprocess((value) => value || null, int.nullable()),
   usedPassportId: z.preprocess((value) => value || null, int.nullable()),
   noPassport: z.boolean().default(false),
+  passportRenewalHold: z.boolean().default(false),
   currency,
   preferences: z.array(z.object({
     jobPostingId: int,
@@ -182,22 +184,76 @@ const applicationBody = z.object({
   })).min(1).max(20),
 });
 
+const HOLD_NO_PASSPORT = 'No passport on file';
+const HOLD_RENEWAL = 'Passport renewal required';
+
+const postingLabelSelect = {
+  id: true,
+  jobTitle: { select: { name: true } },
+  demand: { select: { demandReference: true, link: { select: { company: { select: { name: true } } } } } },
+} satisfies Prisma.JobPostingSelect;
+
+type LabelledPosting = Prisma.JobPostingGetPayload<{ select: typeof postingLabelSelect }>;
+const postingLabel = (posting: LabelledPosting | undefined, id: number) => posting
+  ? `${posting.jobTitle.name} at ${posting.demand.link.company.name} (${posting.demand.demandReference})`
+  : `Job posting ${id}`;
+
+async function labelledOpenPostings(db: Prisma.TransactionClient | typeof prisma, candidateId: number, postingIds?: number[]) {
+  const open = await openPostingsForCandidate(db, candidateId, postingIds);
+  if (!open.length) return [];
+  const postings = await db.jobPosting.findMany({ where: { id: { in: open.map((item) => item.jobPostingId) } }, select: postingLabelSelect });
+  return open.map((item) => ({ ...item, label: postingLabel(postings.find((posting) => posting.id === item.jobPostingId), item.jobPostingId) }));
+}
+
+/** Decide which passport the new application uses and why it is held when there is none (GW-REV-018 WP2). */
+async function resolveApplicationPassport(tx: Prisma.TransactionClient, body: z.infer<typeof applicationBody>) {
+  const passports = await tx.candidatePassport.findMany({
+    where: { candidateId: body.candidateId }, select: { id: true, expiryDate: true, isCurrent: true },
+  });
+  const usable = passports.filter((item) => passportStatus(item.expiryDate, item.isCurrent) === 'CURRENT');
+  if (body.usedPassportId) {
+    const passport = passports.find((item) => item.id === body.usedPassportId);
+    if (!passport) throw new HttpError(400, 'Passport does not belong to this candidate.', { usedPassportId: 'Invalid.' });
+    const status = passportStatus(passport.expiryDate, passport.isCurrent);
+    if (status !== 'CURRENT') throw new HttpError(400, status === 'EXPIRED'
+      ? 'This passport has expired. Choose the current passport or add the renewed one.'
+      : 'This is an older passport. Choose the current passport or add the renewed one.', { usedPassportId: 'Not a current valid passport.' });
+    return { passportId: passport.id, holdReason: null };
+  }
+  if (body.noPassport) {
+    if (passports.length) throw new HttpError(400, 'This applicant already has passport records, so No passport cannot be used. Choose the current passport or confirm the passport renewal hold.', { noPassport: 'Passport records exist.' });
+    return { passportId: null, holdReason: HOLD_NO_PASSPORT };
+  }
+  if (body.passportRenewalHold) {
+    if (!passports.length) throw new HttpError(400, 'This applicant has no passport records. Choose No passport instead.', { passportRenewalHold: 'No passport records.' });
+    if (usable.length) throw new HttpError(400, 'This applicant has a current valid passport. Choose it instead of placing the application on hold.', { passportRenewalHold: 'A current passport exists.' });
+    return { passportId: null, holdReason: HOLD_RENEWAL };
+  }
+  if (usable.length) return { passportId: usable[0].id, holdReason: null };
+  throw new HttpError(400, passports.length
+    ? 'This applicant has no current valid passport. Confirm the passport renewal hold or add the renewed passport.'
+    : 'This applicant has no passport on file. Confirm No passport to place the application on hold.', { usedPassportId: 'No current valid passport.' });
+}
+
 intakeRouter.post('/applications', h(async (req, res) => {
   const body = parse(applicationBody, req.body);
-  if (body.noPassport && body.usedPassportId !== null)
-    throw new HttpError(400, 'Choose either a passport or No passport, not both.', { usedPassportId: 'Contradictory selection.' });
-  const candidate = await prisma.candidate.findUnique({ where: { id: body.candidateId }, select: { id: true } });
-  if (!candidate) throw new HttpError(404, 'Candidate not found.');
+  if ([body.noPassport, body.passportRenewalHold, body.usedPassportId !== null].filter(Boolean).length > 1)
+    throw new HttpError(400, 'Choose a passport, No passport, or the renewal hold. Only one can be used.', { usedPassportId: 'Contradictory selection.' });
+  if (body.sourceType === 'REFERRED' && !body.referralPartnerId) throw new HttpError(400, 'Select a referral partner for a referred application.', { referralPartnerId: 'Required.' });
   const postingIds = [...new Set(body.preferences.map((item) => item.jobPostingId))];
-  if (body.sourceType === 'REFERRED' && !body.referralPartnerId) throw new HttpError(400, 'Select a referral partner for a referred application.');
-  if (body.usedPassportId) {
-    const passport = await prisma.candidatePassport.findFirst({ where: { id: body.usedPassportId, candidateId: body.candidateId }, select: { id: true } });
-    if (!passport) throw new HttpError(400, 'Passport does not belong to this candidate.', { usedPassportId: 'Invalid.' });
-  }
-  const passportId = body.noPassport
-    ? null
-    : body.usedPassportId ?? (await prisma.candidatePassport.findFirst({ where: { candidateId: body.candidateId, isCurrent: true }, select: { id: true } }))?.id ?? null;
-  const application = await prisma.$transaction(async (tx) => {
+  if (postingIds.length !== body.preferences.length) throw new HttpError(400, 'Each job can be chosen only once.', { preferences: 'Duplicate job choice.' });
+
+  const create = () => prisma.$transaction(async (tx) => {
+    // Serialise applications for one candidate so two identical requests cannot both pass the duplicate check.
+    const locked = await tx.$queryRaw<{ id: number }[]>`SELECT id FROM candidate WHERE id = ${body.candidateId} FOR UPDATE`;
+    if (!locked.length) throw new HttpError(404, 'Candidate not found.');
+    const duplicates = await labelledOpenPostings(tx, body.candidateId, postingIds);
+    if (duplicates.length) {
+      const summary = duplicates.map((item) => `${item.label}: ${item.applications.map((app) => app.applicationCode).join(', ')}`).join('; ');
+      throw new HttpError(409, `This applicant already has an open application for the same job. Review it before creating another. ${summary}.`,
+        { preferences: 'Already applied.' }, { openPostings: duplicates });
+    }
+    const { passportId, holdReason } = await resolveApplicationPassport(tx, body);
     const availablePostings = await tx.jobPosting.findMany({
       where: { id: { in: postingIds }, ...availablePostingWhere() },
       select: { id: true, vacancies: true, _count: { select: { selectedApplications: true } } },
@@ -214,7 +270,7 @@ intakeRouter.post('/applications', h(async (req, res) => {
       applicationCode: code('APP'),
       sourceType: body.sourceType,
       status: passportId ? 'ACTIVE' : 'ON_HOLD',
-      holdReason: passportId ? null : 'No passport on file',
+      holdReason,
       currency: body.currency,
     } });
     await tx.applicationJobPreference.createMany({ data: body.preferences.map((item, index) => ({
@@ -225,8 +281,27 @@ intakeRouter.post('/applications', h(async (req, res) => {
     })) });
     return row;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-  await A(req, 'APPLICATION_CREATED', 'application', application.id);
+
+  let application: Awaited<ReturnType<typeof create>> | undefined;
+  for (let attempt = 1; !application; attempt += 1) {
+    try {
+      application = await create();
+    } catch (error) {
+      // A retry re-reads committed data, so a losing concurrent request reports the real duplicate.
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034')) throw error;
+      if (attempt >= 3) throw new HttpError(409, 'Another change to this applicant was saved at the same time. Reload the page and try again.');
+    }
+  }
+  await A(req, 'APPLICATION_CREATED', 'application', application.id, { status: application.status, holdReason: application.holdReason });
   res.status(201).json({ data: serialize(application) });
+}));
+
+intakeRouter.get('/candidates/:id/open-postings', h(async (req, res) => {
+  const candidateId = idOf(req.params.id);
+  const candidate = await prisma.candidate.findUnique({ where: { id: candidateId }, select: { id: true } });
+  if (!candidate) throw new HttpError(404, 'Candidate not found.');
+  const openPostings = await labelledOpenPostings(prisma, candidateId);
+  res.json({ data: { blockedPostingIds: openPostings.map((item) => item.jobPostingId), openPostings } });
 }));
 
 intakeRouter.get('/applications/:id', h(async (req, res) => {
@@ -292,15 +367,17 @@ intakeRouter.patch('/applications/:id/passport', h(async (req, res) => {
       select: { candidateId: true, usedPassportId: true, closedAt: true, status: true },
     });
     if (!application) throw new HttpError(404, 'Application not found. Return to Applications and search again.');
-    if (application.closedAt || ['CLOSED_SUCCESSFULLY', 'CLOSED_UNSUCCESSFULLY'].includes(application.status)) {
+    if (application.closedAt || (CLOSED_APPLICATION_STATUSES as readonly string[]).includes(application.status)) {
       throw new HttpError(409, 'This application is closed. Open the applicant record to view their passports.');
     }
     const passport = await tx.candidatePassport.findFirst({
       where: { id: passportId, candidateId: application.candidateId },
-      select: { id: true },
+      select: { id: true, expiryDate: true, isCurrent: true },
     });
     if (!passport) throw new HttpError(400, 'Choose a passport from this applicant’s record.');
     if (application.usedPassportId === passport.id) return;
+    if (passportStatus(passport.expiryDate, passport.isCurrent) !== 'CURRENT')
+      throw new HttpError(400, 'Choose the applicant’s current valid passport. Expired and older passports stay in the passport history.', { passportId: 'Not a current valid passport.' });
     await tx.application.update({ where: { id: applicationId }, data: { usedPassportId: passport.id } });
     await tx.auditLog.create({ data: {
       userId: actorId(req), action: 'APPLICATION_PASSPORT_CHANGED', entityType: 'application',

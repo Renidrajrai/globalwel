@@ -55,6 +55,9 @@ export function passportNumberProblem(raw: string, iso2: string | null): string 
   return null;
 }
 
+/** Staff-facing form of a passport number: only the last three characters (B-002). */
+export const maskPassport = (n: string) => `•••${normalizePassport(n).slice(-3)}`;
+
 export const looksLikePassport = (q: string) => {
   const n = normalizePassport(q);
   return ICAO_GENERIC.test(n) && /\d/.test(n);

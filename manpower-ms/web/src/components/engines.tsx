@@ -39,6 +39,8 @@ export type ListCfg<T> = {
   pageSize?: number;
   searchPlaceholder?: string;
   wideSearch?: boolean;
+  /** A taller, larger search box for lists people search first (scoped per list). */
+  largeSearch?: boolean;
   responsive?: boolean;
   actionMenu?: boolean;
   preserveQuery?: boolean;
@@ -136,11 +138,12 @@ export function ListPage<T extends { id: string }>({ cfg }: { cfg: ListCfg<T> })
       )}
 
       <div className="mt-6 flex flex-wrap items-end gap-3">
-        <div className={cfg.wideSearch ? 'w-full sm:flex-1 sm:min-w-[24rem]' : 'w-full sm:w-56'}>
+        <div className={cfg.largeSearch ? 'w-full sm:flex-1 sm:min-w-[28rem] lg:max-w-3xl' : cfg.wideSearch ? 'w-full sm:flex-1 sm:min-w-[24rem]' : 'w-full sm:w-56'}>
           <Field
             id="list-q"
             label="Search"
             type="search"
+            className={cfg.largeSearch ? 'min-h-12 py-3 text-lg!' : ''}
             placeholder={cfg.searchPlaceholder ?? 'Search'}
             value={q}
             onChange={(e) => {

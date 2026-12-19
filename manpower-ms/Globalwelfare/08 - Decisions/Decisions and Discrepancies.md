@@ -21,3 +21,6 @@ The handoff cites D8 as pending owner confirmation. The original D8 wording was 
 ## Source references
 
 [catalogue.ts](<../../api/src/routes/catalogue.ts>) · [resources.ts](<../../api/src/routes/resources.ts>) · [intake.ts](<../../api/src/routes/intake.ts>) · [DATABASE.md](<../../docs/DATABASE.md>) · [Global_Welfare_Final_Logical_ERD_v1.1.md](<../../../Global_Welfare_Final_Logical_ERD_v1.1.md>) · [Global_Welfare_Implementation_Prompt_v1.1.md](<../../../Global_Welfare_Implementation_Prompt_v1.1.md>) · [GRAPH_REPORT.md](<../../../graphify-out/GRAPH_REPORT.md>)
+
+## 2026-12-18 — GW-REV-018 enforcement and B-002
+The per-posting duplicate rule is enforced in `POST /api/intake/applications` with a candidate row lock, not a schema constraint, so status changes and direct database edits can still create duplicates. Existing duplicates remain. Staff now see only the last three passport characters in Home search; viewing is not logged. Applicant status `ACTIVE` still displays as "In progress" through the shared label helper, which reads like an application status.

@@ -59,7 +59,16 @@ export function ApplicationsPage(): JSX.Element {
           <DataTable headers={['Application', 'Source', 'Selected posting', 'Status', 'Agreed', 'Closed']}>
             {rows.map((row: any) => (
               <tr key={row.id} className="border-t border-line">
-                <td className="body-6 p-3"><div><Link className="title-4 underline" to={`/applications/${row.id}`}>{candidateName(row.candidate)}</Link><span className="caption-5 mt-1 block text-muted">{row.applicationCode}</span></div></td>
+                <td className="body-6 p-1.5">
+                  <Link
+                    to={`/applications/${row.id}`}
+                    aria-label={`Open application ${row.applicationCode} for ${candidateName(row.candidate)}`}
+                    className="group block cursor-pointer rounded-lg p-1.5 transition-colors hover:bg-soft-matcha focus-visible:bg-soft-matcha focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                  >
+                    <span className="title-4 block underline decoration-line underline-offset-2 group-hover:decoration-primary">{candidateName(row.candidate)}</span>
+                    <span className="caption-5 mt-1 block text-muted group-hover:text-fg">{row.applicationCode}</span>
+                  </Link>
+                </td>
                 <td className="body-6 p-3">{statusLabel(row.sourceType)}</td>
                 <td className="body-6 p-3">{row.selectedJobPosting?.jobTitle?.name || <span className="text-muted">Not selected</span>}</td>
                 <td className="body-6 p-3"><StatusBadge value={row.status} /></td>

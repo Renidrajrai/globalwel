@@ -4,9 +4,9 @@ See [[Finance and Payments]] for the user action and business purpose, and [[Req
 
 ## POST `/api/finance/payment-plan-templates/:id/activate`
 
-Activate a template after checking percentage totals.
+Activate a template after checking percentage totals. This is the only way a template becomes `ACTIVE`; the generic resource route accepts `DRAFT` only.
 
-**Access** · Authenticated CEO or STAFF.
+**Access** · CEO (since GW-FIN-001 WP1; STAFF receives 403).
 
 **Prisma delegates directly referenced** · `paymentPlanTemplate`.
 
@@ -14,9 +14,9 @@ Activate a template after checking percentage totals.
 
 **Handler restrictions** · 404 Payment plan template not found. 400 Active plan stages must total 100 percent.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
 
-Handler in `api/src/routes/finance.ts`, line 24.
+Handler in `api/src/routes/finance.ts`, line 48.
 
 ## POST `/api/finance/applications/:id/payment-plan`
 
@@ -28,11 +28,11 @@ Snapshot a matching plan and generate installments.
 
 **Success envelope** · `201 {data}`.
 
-**Handler restrictions** · 404 Application not found. 400 Agree a price before creating a payment plan. 409 This application already has a payment plan. 409 The matching payment plan does not total 100 percent.
+**Handler restrictions** · 404 Application not found. 400 Agree a price before creating a payment plan. 409 This application already has a payment plan. 409 No payment plan fits this price. 409 More than one active payment plan matches this price (the request takes no template choice; the CEO must review the template ranges). 409 The matching payment plan does not total 100 percent.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
 
-Handler in `api/src/routes/finance.ts`, line 35.
+Handler in `api/src/routes/finance.ts`, line 59.
 
 ## POST `/api/finance/installments/:id/trigger`
 
@@ -46,9 +46,9 @@ Record the installment trigger and due information.
 
 **Handler restrictions** · 404 Installment not found.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
 
-Handler in `api/src/routes/finance.ts`, line 87.
+Handler in `api/src/routes/finance.ts`, line 111.
 
 ## POST `/api/finance/payments`
 
@@ -64,9 +64,9 @@ Record a receipt and allocate it to obligations.
 
 **Handler restrictions** · 400 Amount received must be greater than zero. 400 Allocations must add up to the amount received. 404 Application not found. 400 Payment currency must match the application. 400 An allocation does not belong to this application. 400 Installment currency must match the payment. 400 Only approved charges can receive payments. 400 Charge currency must match the payment. 409 Payment allocation exceeds the remaining amount due for an obligation.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
 
-Handler in `api/src/routes/finance.ts`, line 122.
+Handler in `api/src/routes/finance.ts`, line 146.
 
 ## POST `/api/finance/additional-charges`
 
@@ -82,9 +82,9 @@ Add an application charge.
 
 **Handler restrictions** · 400 Charge amount must be greater than zero. 404 Application not found. 400 Charge currency must match the application.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
 
-Handler in `api/src/routes/finance.ts`, line 198.
+Handler in `api/src/routes/finance.ts`, line 222.
 
 ## PATCH `/api/finance/additional-charges/:id`
 
@@ -100,9 +100,9 @@ Change the approval state of a charge.
 
 **Handler restrictions** · 404 Additional charge not found. 409 A charge with recorded payments cannot be moved out of its payable status.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
 
-Handler in `api/src/routes/finance.ts`, line 215.
+Handler in `api/src/routes/finance.ts`, line 239.
 
 ## POST `/api/finance/settlements`
 
@@ -116,11 +116,13 @@ Draft a settlement with retained amounts.
 
 **Success envelope** · `201 {data}`.
 
-**Handler restrictions** · 404 Application not found. 400 Settlement currency must match the application. 409 A settlement already exists for this application. 409 Payment history contains a different currency; settlement needs review. 400 Deductions cannot exceed the amount received.
+**Lines** · each line: `companyExpenseId` (int, optional/null), `deductionType`, `description`, `retainedAmount` (money). A linked expense must exist, belong to the same application and use the settlement currency; the link is saved on the line.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+**Handler restrictions** · 404 Application not found. 400 Settlement currency must match the application. 409 A settlement already exists for this application. 400 A linked company expense was not found / belongs to a different application / uses a different currency. 409 Payment history contains a different currency; settlement needs review. 400 Deductions cannot exceed the amount received.
 
-Handler in `api/src/routes/finance.ts`, line 228.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 252.
 
 ## PUT `/api/finance/settlements/:id`
 
@@ -134,11 +136,13 @@ Revise an editable settlement draft.
 
 **Success envelope** · `200 {data}`.
 
-**Handler restrictions** · 404 Settlement not found. 409 Only an unapproved settlement draft can be edited. 409 Payment history contains a different currency; settlement needs review. 400 Deductions cannot exceed the amount received.
+**Lines** · same line shape as POST, including `companyExpenseId`. The request replaces every line, so a line sent without `companyExpenseId` is saved unlinked. Expense links are checked before the old lines are removed; a rejected request leaves the draft unchanged.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+**Handler restrictions** · 404 Settlement not found. 409 Only an unapproved settlement draft can be edited. 400 A linked company expense was not found / belongs to a different application / uses a different currency. 409 Payment history contains a different currency; settlement needs review. 400 Deductions cannot exceed the amount received.
 
-Handler in `api/src/routes/finance.ts`, line 263.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
+
+Handler in `api/src/routes/finance.ts`, line 283.
 
 ## POST `/api/finance/settlements/:id/approve`
 
@@ -152,9 +156,9 @@ Approve a draft for refund processing.
 
 **Handler restrictions** · 404 Settlement not found. 409 Only a draft settlement can be approved.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
 
-Handler in `api/src/routes/finance.ts`, line 289.
+Handler in `api/src/routes/finance.ts`, line 311.
 
 ## POST `/api/finance/refund-payments`
 
@@ -170,9 +174,9 @@ Record a refund against the approved balance.
 
 **Handler restrictions** · 404 Settlement not found. 409 Approve the settlement before recording refunds. 400 Refund currency must match the settlement. 409 Cumulative refunds cannot exceed the approved refund due.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
 
-Handler in `api/src/routes/finance.ts`, line 307.
+Handler in `api/src/routes/finance.ts`, line 329.
 
 ## POST `/api/finance/commissions`
 
@@ -188,9 +192,9 @@ Record agreed referral commission.
 
 **Handler restrictions** · 400 Commission partner must match the application referral partner.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
 
-Handler in `api/src/routes/finance.ts`, line 338.
+Handler in `api/src/routes/finance.ts`, line 360.
 
 ## POST `/api/finance/commissions/:id/payments`
 
@@ -198,7 +202,7 @@ Record a payout against a commission.
 
 **Access** · CEO.
 
-**JSON body** · `amountPaid` (money), `currency` (currency), `paymentMethod` (text · trimmed.max(50) · optional/null), `transactionReference` (text · trimmed.max(100) · optional/null), `paidAt` (preprocess((value) => value || undefined, timestamp · optional)).
+**JSON body** · `amountPaid` (greater than zero, at most two decimal places), `currency` (currency), `paymentMethod` (text · trimmed.max(50) · optional/null), `transactionReference` (text · trimmed.max(100) · optional/null), `paidAt` (preprocess((value) => value || undefined, timestamp · optional)).
 
 **Prisma delegates directly referenced** · `partnerCommission`, `commissionPayment`.
 
@@ -206,9 +210,9 @@ Record a payout against a commission.
 
 **Handler restrictions** · 404 Commission not found. 400 Payment currency must match the commission.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
 
-Handler in `api/src/routes/finance.ts`, line 355.
+Handler in `api/src/routes/finance.ts`, line 377.
 
 ## POST `/api/finance/company-expenses`
 
@@ -216,7 +220,7 @@ Record a company or application expense.
 
 **Access** · CEO.
 
-**JSON body** · `applicationId` (preprocess((value) => value || null, int · nullable)), `expenseCategoryId` (int), `description` (text · trimmed.min(3).max(500)), `payee` (text · trimmed.max(200) · optional/null), `amount` (money), `currency` (currency), `expenseDate` (date), `expenseFrequency` (text · trimmed.max(50) · optional/null), `paymentStatus` (text · trimmed.min(2).max(50)), `paidAt` (preprocess((value) => value || null, date · nullable)), `paymentMethod` (text · trimmed.max(50) · optional/null), `reference` (text · trimmed.max(100) · optional/null), `receiptFileId` (preprocess((value) => value || null, int · nullable)).
+**JSON body** · `applicationId` (preprocess((value) => value || null, int · nullable)), `expenseCategoryId` (int), `description` (text · trimmed.min(3).max(500)), `payee` (text · trimmed.max(200) · optional/null), `amount` (greater than zero, at most two decimal places), `currency` (currency), `expenseDate` (date), `expenseFrequency` (text · trimmed.max(50) · optional/null), `paymentStatus` (text · trimmed.min(2).max(50)), `paidAt` (preprocess((value) => value || null, date · nullable)), `paymentMethod` (text · trimmed.max(50) · optional/null), `reference` (text · trimmed.max(100) · optional/null), `receiptFileId` (preprocess((value) => value || null, int · nullable)).
 
 **Prisma delegates directly referenced** · `expenseCategory`, `companyExpense`.
 
@@ -224,9 +228,23 @@ Record a company or application expense.
 
 **Handler restrictions** · 400 Choose an active expense category. 400 This category requires an application. 400 This category cannot be used for an application.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
 
-Handler in `api/src/routes/finance.ts`, line 379.
+Handler in `api/src/routes/finance.ts`, line 401.
+
+## PATCH `/api/finance/company-expenses/:id`
+
+Record the payment of an existing expense (added in GW-FIN-001 WP1, because generic expense writes were closed).
+
+**Access** · CEO.
+
+**JSON body** · `paymentStatus` (text · 2–50), `paidAt` (date · nullable), `paymentMethod`, `reference` (optional/null), `receiptFileId` (int · nullable). Amount, category and application cannot be changed here. Every call replaces all five payment fields, so omitted optional fields are cleared.
+
+**Success envelope** · `200 {data}`.
+
+**Handler restrictions** · 404 Company expense not found.
+
+Handler in `api/src/routes/finance.ts`.
 
 ## GET `/api/finance/application/:id`
 
@@ -240,13 +258,13 @@ Summarize application balances with role-dependent fields.
 
 **Handler restrictions** · 404 Application not found.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
 
-Handler in `api/src/routes/finance.ts`, line 413.
+Handler in `api/src/routes/finance.ts`, line 435.
 
 ## GET `/api/finance/overview`
 
-Load the CEO financial overview.
+Load the CEO financial overview. All-time totals grouped by currency: `received` = all candidate receipts; `expenses` = all recorded company expenses, paid or unpaid; `commissions` = agreed commission amounts (not payouts); `refunds` = refund payments made; `settlements` = count of settlement records in any status. These are not a cash balance or profit.
 
 **Access** · CEO.
 
@@ -254,10 +272,10 @@ Load the CEO financial overview.
 
 **Success envelope** · `200 {data}`.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
 
-Handler in `api/src/routes/finance.ts`, line 456.
+Handler in `api/src/routes/finance.ts`, line 478.
 
 ## Source references
 
-[finance.ts](<../../api/src/routes/finance.ts>) · [ops.tsx](<../../web/src/pages/ops.tsx>)
+[finance.ts](<../../api/src/routes/finance.ts>) · [FinancePage.tsx](<../../web/src/pages/finance/FinancePage.tsx>) · [ApplicationDetailPage.tsx](<../../web/src/pages/applications/ApplicationDetailPage.tsx>)

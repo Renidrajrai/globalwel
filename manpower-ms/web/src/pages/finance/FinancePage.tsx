@@ -1,4 +1,3 @@
-import { statusLabel } from '../../lib/labels';
 import { useState, type JSX } from 'react';
 import { useAuth } from '../../auth/AuthContext';
 import { ListPage } from '../../components/engines';
@@ -6,6 +5,7 @@ import { EmptyState, ErrorState, Money, PageHeader, SkeletonRows, StatusBadge } 
 import { AccessDenied, Tabs, TabPanel, DataTable } from '../shared/pageLayout';
 import { dateOnly, dateTime, applicationLabel } from '../shared/displayValues';
 import { useApiData } from '../shared/useApiData';
+import { commissionNeedsReview, commissionPaidCents, installmentPaidCents, paymentProgress } from './paymentAmounts';
 
 export function FinancePage(): JSX.Element {
   const { can, isCeo } = useAuth();
@@ -60,7 +60,6 @@ export function FinancePage(): JSX.Element {
                     { name: 'currency', label: 'Currency', required: true },
                     { name: 'minTotalAmount', label: 'Minimum total', type: 'number' },
                     { name: 'maxTotalAmount', label: 'Maximum total', type: 'number' },
-                    { name: 'status', label: 'Status', type: 'select', options: [{ value: 'DRAFT', label: 'DRAFT' }, { value: 'ACTIVE', label: statusLabel('ACTIVE') }] },
                   ],
                 },
               },
@@ -129,9 +128,10 @@ export function FinancePage(): JSX.Element {
                 { header: 'Milestone', cell: (row: any) => row.milestoneNameSnapshot },
                 { header: 'Trigger', cell: (row: any) => row.triggerEventSnapshot || '—' },
                 { header: 'Amount', cell: (row: any) => <Money amount={row.amountDue} currency={row.currency ?? 'NPR'} /> },
-                { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
+                { header: 'Milestone status', cell: (row: any) => <StatusBadge value={row.status} /> },
+                { header: 'Payment', cell: (row: any) => { const p = paymentProgress(row.amountDue, installmentPaidCents(row)); return <span className={`body-6 ${p.tone}`}>{p.label}</span>; } },
               ],
-              rowActions: [{ label: 'Trigger', kind: 'post', path: (row: any) => `/finance/payment parts/${row.id}/trigger`, when: (row: any) => !row.triggeredAt, form: (row: any) => ({ title: `Trigger · ${row.milestoneNameSnapshot}`, path: `/finance/installments/${row.id}/trigger`, fields: [{ name: 'dueDate', label: 'Due date', type: 'date' }, { name: 'note', label: 'Note' }] }) }],
+              rowActions: [{ label: 'Trigger', kind: 'post', path: (row: any) => `/finance/installments/${row.id}/trigger`, when: (row: any) => !row.triggeredAt, form: (row: any) => ({ title: `Trigger · ${row.milestoneNameSnapshot}`, path: `/finance/installments/${row.id}/trigger`, fields: [{ name: 'dueDate', label: 'Due date', type: 'date' }, { name: 'note', label: 'Note' }] }) }],
               empty: { title: 'No payment parts yet.' },
             }}
           />
@@ -268,7 +268,7 @@ export function FinancePage(): JSX.Element {
                 { header: 'Refund due', cell: (row: any) => <Money amount={row.refundDue} currency={row.currency} /> },
                 { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
               ],
-              rowActions: [{ label: 'Approve', kind: 'post', path: (row: any) => `/finance/refund calculations/${row.id}/approve`, when: (row: any) => row.status !== 'APPROVED', confirmTitle: 'Approve this settlement?' }],
+              rowActions: [{ label: 'Approve', kind: 'post', path: (row: any) => `/finance/settlements/${row.id}/approve`, when: (row: any) => row.status === 'DRAFT', confirmTitle: 'Approve this settlement?' }],
               rowTo: (row: any) => `/applications/${row.applicationId}`,
               empty: { title: 'No refund calculations yet.' },
             }}
@@ -316,6 +316,8 @@ export function FinancePage(): JSX.Element {
                 { header: 'Application', cell: (row: any) => applicationLabel(row.application) },
                 { header: 'Partner', cell: (row: any) => row.partner?.name || '-' },
                 { header: 'Agreed', cell: (row: any) => <Money amount={row.agreedAmount} currency={row.currency} /> },
+                { header: 'Paid', cell: (row: any) => <Money amount={(commissionPaidCents(row) / 100).toFixed(2)} currency={row.currency} /> },
+                { header: 'Remaining', cell: (row: any) => commissionNeedsReview(row) ? <span className="body-6 text-danger">Review required</span> : <Money amount={(Math.max(Math.round(Number(row.agreedAmount || 0) * 100) - commissionPaidCents(row), 0) / 100).toFixed(2)} currency={row.currency} /> },
                 { header: 'Status', cell: (row: any) => <StatusBadge value={row.status} /> },
               ],
               primary: {
@@ -332,7 +334,7 @@ export function FinancePage(): JSX.Element {
                   ],
                 },
               },
-              rowActions: [{ label: 'Record payment', kind: 'post', path: (row: any) => `/finance/agent payments/${row.id}/payments`, form: (row: any) => ({ title: 'Record agent payment payment', path: `/finance/commissions/${row.id}/payments`, fields: [{ name: 'amountPaid', label: 'Amount', type: 'number', required: true }, { name: 'currency', label: 'Currency', required: true }, { name: 'paymentMethod', label: 'Payment method' }, { name: 'transactionReference', label: 'Transaction reference' }, { name: 'paidAt', label: 'Paid at', type: 'datetime' }], submitLabel: 'Record' }) }],
+              rowActions: [{ label: 'Record payment', kind: 'post', path: (row: any) => `/finance/commissions/${row.id}/payments`, form: (row: any) => ({ title: 'Record agent payment', path: `/finance/commissions/${row.id}/payments`, fields: [{ name: 'amountPaid', label: 'Amount', type: 'number', required: true }, { name: 'currency', label: 'Currency', required: true }, { name: 'paymentMethod', label: 'Payment method' }, { name: 'transactionReference', label: 'Transaction reference' }, { name: 'paidAt', label: 'Paid at', type: 'datetime' }], submitLabel: 'Record' }) }],
               rowTo: (row: any) => `/applications/${row.applicationId}`,
               empty: { title: 'No agent payments yet.' },
             }}
@@ -341,7 +343,8 @@ export function FinancePage(): JSX.Element {
         {isCeo && active.key === 'overview' && (
           overviewLoading ? <SkeletonRows rows={4} /> : overviewError ? <ErrorState message={overviewError} retry={reloadOverview} /> : overviewCurrencies.length ? (
             <div className="space-y-4">
-              <DataTable headers={['Currency', 'Received', 'Expenses', 'Commissions agreed', 'Refunds']}>
+              <p className="body-6 text-muted">All time · amounts grouped by currency. These are recorded totals, not a cash balance or profit.</p>
+              <DataTable headers={['Currency', 'Received', 'Expenses recorded (paid or unpaid)', 'Commissions agreed', 'Refunds paid']}>
                 {overviewCurrencies.map((currency) => (
                   <tr key={currency} className="border-t border-line">
                     <td className="body-6 p-3">{currency}</td>
@@ -352,7 +355,7 @@ export function FinancePage(): JSX.Element {
                   </tr>
                 ))}
               </DataTable>
-              <p className="body-6 text-muted">Refund calculations recorded: {overview?.settlements ?? 0}</p>
+              <p className="body-6 text-muted">Refund calculations recorded (all statuses): {overview?.settlements ?? 0}</p>
             </div>
           ) : <EmptyState title="No finance activity yet." />
         )}

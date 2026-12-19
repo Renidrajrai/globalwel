@@ -16,6 +16,14 @@ The application workspace shows passport and document progress in Documents. A s
 
 An application without a final job and a saved base price is marked as unpriced. Record payment is disabled when nothing is due. The payment dialog applies the amount to the only eligible part or lets staff split it. Each part shows what is still due. The finance API still controls which amounts can be saved.
 
+## GW-REV-018 passport selection
+
+Registration uses the loaded passport history to select a current passport that has not expired in Kathmandu. Older records stay visible. Staff can choose No passport only when the applicant has no passport records. When records exist but none is current, staff acknowledge a renewal hold and the application is saved ON_HOLD with "Passport renewal required". The API enforces the same rules and rejects expired or older passports, including when a passport is attached to an existing application.
+
+## GW-REV-018 same-posting rule
+
+An applicant cannot have two open applications (ACTIVE, ON_HOLD, STOPPED_PENDING_SETTLEMENT) that include the same job posting, as a job choice or final job. Different postings, even with the same job title, are allowed, and a closed application no longer blocks. Step 4 shows Already applied with links to every matching open application, and the API returns 409 with the same links. Existing duplicates in the data are left as they are.
+
 ## Source references
 
 [RegisterApplicantPage.tsx](<../../web/src/pages/applicants/RegisterApplicantPage.tsx>) · [ApplicationDetailPage.tsx](<../../web/src/pages/applications/ApplicationDetailPage.tsx>) · [intake.ts](<../../api/src/routes/intake.ts>) · [candidateSearch.ts](<../../api/src/lib/candidateSearch.ts>) · [catalogueRules.ts](<../../api/src/lib/catalogueRules.ts>) · [candidate-search-smoke.ts](<../../api/scripts/candidate-search-smoke.ts>) · [api-smoke.ts](<../../api/scripts/api-smoke.ts>)
