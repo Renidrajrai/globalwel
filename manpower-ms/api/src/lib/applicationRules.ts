@@ -4,16 +4,13 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 export const OPEN_APPLICATION_STATUSES = ['ACTIVE', 'ON_HOLD', 'STOPPED_PENDING_SETTLEMENT'] as const;
 export const CLOSED_APPLICATION_STATUSES = ['CLOSED_SUCCESSFULLY', 'CLOSED_UNSUCCESSFULLY'] as const;
 
-export const isOpenApplicationStatus = (status: string) =>
-  (OPEN_APPLICATION_STATUSES as readonly string[]).includes(status);
-
 export type OpenPostingApplication = { id: number; applicationCode: string; status: string };
 export type OpenPosting = { jobPostingId: number; applications: OpenPostingApplication[] };
 
 type Db = Prisma.TransactionClient | PrismaClient;
 
 /**
- * Postings already covered by one of the candidate's open applications, either as a job choice
+ * Postings already covered by one of the candidate's open applications, as a pending choice
  * or as the final job. Every matching application is listed, so historical duplicates stay discoverable.
  */
 export async function openPostingsForCandidate(db: Db, candidateId: number, onlyPostingIds?: number[]): Promise<OpenPosting[]> {
@@ -36,8 +33,9 @@ export async function openPostingsForCandidate(db: Db, candidateId: number, only
   });
   const byPosting = new Map<number, OpenPostingApplication[]>();
   for (const application of applications) {
-    const ids = new Set(application.preferences.map((item) => item.jobPostingId));
-    if (application.selectedJobPostingId) ids.add(application.selectedJobPostingId);
+    const ids = application.selectedJobPostingId == null
+      ? application.preferences.map(item => item.jobPostingId)
+      : [application.selectedJobPostingId];
     for (const jobPostingId of ids) {
       if (onlyPostingIds && !onlyPostingIds.includes(jobPostingId)) continue;
       const list = byPosting.get(jobPostingId) ?? [];

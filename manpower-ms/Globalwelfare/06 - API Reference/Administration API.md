@@ -42,9 +42,11 @@ Update account details, access or password.
 
 **Prisma delegates directly referenced** · `user`.
 
+**Handler restrictions** · 409 when a CEO tries to remove their own CEO role or disable their own account. A new password revokes the user's other sessions. Create and update are written to the activity record (`USER_CREATED`, `USER_UPDATED`).
+
 **Success envelope** · `200 {data}`.
 
-Client files referencing this path · `web/src/pages/ops.tsx`.
+Client files referencing this path · `web/src/pages/administration/UsersPage.tsx`.
 
 Handler in `api/src/routes/admin.ts`, line 43.
 

@@ -4,13 +4,13 @@ See [[Documents and Verification]] for the user action and business purpose, and
 
 ## POST `/api/files`
 
-Store private bytes and return file metadata.
+Store private bytes and return file metadata. An optional `?profileFor=<candidateId>` requires a JPEG or PNG MIME type and matching signature. The server versions a PROFILE_PHOTO for that candidate. Candidate and application reads project only the current photo file ID in the candidate documents array.
 
 **Access** · Authenticated CEO or STAFF.
 
 **Input** · Nonempty raw bytes, Content-Type and x-file-name headers. JSON response data contains id, originalFileName, mimeType and fileSize.
 
-**Prisma delegates directly referenced** · `storedFile`.
+**Prisma delegates directly referenced** · `storedFile`, `candidate`, `candidateDocument`.
 
 **Success envelope** · `201 {data}`.
 

@@ -34,21 +34,34 @@ function searchGroups(data: SearchResult | null): SearchGroup[] {
 
 const attentionLabels={missing:'Applications waiting for a passport',passport:'Passports ending within 90 days',document:'Documents ending soon or expired',interview:'Interviews today',job:'Applications waiting for a final job'};
 type AttentionKind=keyof typeof attentionLabels;
+const attentionHints: Record<AttentionKind, string> = {
+  missing: 'Choose a current passport or record a renewal.',
+  passport: 'Review upcoming renewal dates.',
+  document: 'Check expired documents and those due within 30 days.',
+  interview: 'Review today’s schedule in Kathmandu.',
+  job: 'Choose a final job to confirm the recruitment price.',
+};
 function AttentionBox() {
   const result = useJson<Record<AttentionKind, number>>('/analytics/attention');
+  // Only reminders with work waiting are shown; empty categories are hidden.
   const links = result.data
-    ? (Object.keys(attentionLabels) as AttentionKind[]).filter(key => result.data![key] > 0)
+    ? (Object.keys(attentionLabels) as AttentionKind[]).filter((key) => (result.data![key] ?? 0) > 0)
     : [];
   return <section className="mt-5 rounded-xl border border-line bg-surface p-4">
     <h2 className="title-3">Needs your attention</h2>
     {result.error ? <ErrorState message="Could not load reminders. Try again." retry={result.reload} />
       : result.loading || !result.data ? <SkeletonRows rows={2} />
-      : !links.length ? <p className="mt-2 body-6 text-muted">Nothing needs attention today</p>
-      : <ul className="mt-2 divide-y divide-line">{links.map(key => <li key={key}>
-        <Link className="flex items-center justify-between gap-3 py-2 text-primary hover:underline" to={'/attention/' + key}>
-          {attentionLabels[key]} <span className="rounded-full bg-soft-matcha px-2">{result.data?.[key]}</span>
-        </Link>
-      </li>)}</ul>}
+      : !links.length ? <p className="body-6 mt-2 text-muted">Nothing needs your attention right now.</p>
+      : <ul className="mt-2 divide-y divide-line">{links.map(key => (
+        <li key={key}>
+          <Link className="flex items-center gap-3 rounded-lg p-3 hover:bg-soft-matcha focus-visible:ring-2 focus-visible:ring-primary" to={'/attention/' + key}>
+            <span className="flex-1"><strong>{attentionLabels[key]}</strong>
+              <span className="block text-sm text-muted">{attentionHints[key]}</span></span>
+            <span className="rounded-full bg-soft-matcha px-3 py-1 font-semibold text-primary">{result.data![key]}</span>
+            <span className="text-sm font-medium text-primary underline">View</span>
+          </Link>
+        </li>
+      ))}</ul>}
   </section>;
 }
 
@@ -61,16 +74,18 @@ export function AttentionPage() {
   const result = useJson<{ rows: { name: string; to: string }[]; more: boolean }>(
     label ? '/analytics/attention?kind=' + encodeURIComponent(kind!) + '&page=' + page : '',
   );
+  const counts = useJson<Record<AttentionKind, number>>('/analytics/attention');
   const rows = result.data?.rows ?? [];
   const more = result.data?.more === true;
   return <section>
-    <PageHeader title={label ?? 'Reminder not found'} actions={<Link className="button-link-secondary" to="/">Back to Home</Link>} />
+    <PageHeader title={label ?? 'Reminder not found'} actions={<Link className="button-link-primary" to="/">Back to Home</Link>} />
+    {label && counts.data && <p className="mb-4 text-base font-medium">{counts.data[kind as AttentionKind]} matching records</p>}
     {!label ? <EmptyState title="This reminder does not exist." hint="Return to Home to choose another reminder." />
       : result.error ? <ErrorState message="Could not load these records. Try again." retry={result.reload} />
       : !result.data ? <SkeletonRows rows={2} />
       : !rows.length ? <><EmptyState title="No records on this page" hint="There are no matching records here." />{page > 1 && <Button className="mt-3" type="button" variant="secondary" onClick={() => setParams({ page: '1' })}>Back to first page</Button>}</>
       : <><ul className="divide-y divide-line rounded-xl border border-line bg-surface">
-          {rows.map((row, i) => <li key={row.to + ':' + i}><Link className="block rounded-lg px-4 py-3 text-primary hover:bg-soft-matcha hover:underline" to={row.to}>{row.name}</Link></li>)}
+          {rows.map((row, i) => <li key={row.to + ':' + i}><Link className="flex flex-wrap items-center justify-between gap-2 rounded-lg px-4 py-4 hover:bg-soft-matcha focus-visible:ring-2 focus-visible:ring-primary" to={row.to}><span><strong>{row.name.split(' · ').slice(0, 2).join(' ')}</strong><span className="block text-sm text-muted">{row.name.split(' · ').slice(2).join(' · ')}</span></span><span className="text-sm font-medium text-primary">{kind === 'passport' ? 'Open applicant' : 'Open application'}</span></Link></li>)}
         </ul>
         {(page > 1 || more) && <nav aria-label="Reminder pages" className="mt-4 flex flex-wrap items-center gap-3">
           <Button type="button" variant="secondary" disabled={page === 1} onClick={() => setParams({ page: String(page - 1) })}>Previous</Button>
@@ -106,7 +121,7 @@ export default function HomePage() {
   return <div>
     <header className="rise max-w-2xl">
       <h1 className="heading-5">Welcome, {me?.user.fullName}</h1>
-      <p className="body-6 mt-2 text-muted">Business activity and quick actions · {new Intl.DateTimeFormat(undefined, { dateStyle: 'full' }).format(new Date())}</p>
+      <p className="body-6 mt-2 text-muted">Business activity and quick actions · {new Intl.DateTimeFormat('en-GB', { dateStyle: 'full', timeZone: 'Asia/Kathmandu' }).format(new Date())}</p>
       <div className="mt-4 flex flex-wrap gap-2"><Link to="/intake" className="button-link-primary">Register applicant</Link><Link to="/applications" className="button-link-secondary">Track applications</Link><Link to="/demands" className="button-link-secondary">Review job orders</Link>{isCeo && <Link to="/users" className="button-link-secondary">Manage users</Link>}</div>
     </header><AttentionBox/>
 

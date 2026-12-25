@@ -19,8 +19,8 @@
 | `candidates` | `candidate` | CEO, STAFF | CEO, STAFF | status | candidateCode, firstName, lastName, dateOfBirth, phone, email, address, status | same as create |
 | `candidate-passports` | `candidatePassport` | CEO, STAFF | — | candidateId, isCurrent | — | — |
 | `candidate-documents` | `candidateDocument` | CEO, STAFF | — | candidateId, documentType, isCurrent | — | — |
-| `applications` | `application` | CEO, STAFF | CEO, STAFF | candidateId, referralPartnerId, selectedJobPostingId, status, sourceType | candidateId, referralPartnerId, usedPassportId, applicationCode, sourceType, holdReason, currency, appliedAt (price fields refused; status/closedAt refused with 403) | none (status/closedAt refused with 403) |
-| `preferences` | `applicationJobPreference` | CEO, STAFF | CEO, STAFF | applicationId, jobPostingId | applicationId, jobPostingId, preferenceOrder, outcome | same as create |
+| `applications` | `application` | CEO, STAFF | — | candidateId, referralPartnerId, selectedJobPostingId, status, sourceType | intake only | dedicated actions only |
+| `preferences` | `applicationJobPreference` | CEO, STAFF | — | applicationId, jobPostingId | intake only | select-posting only |
 | `application-documents` | `applicationDocument` | CEO, STAFF | — | applicationId, documentType, isCurrent | — | — |
 | `timeline-events` | `applicationTimelineEvent` | CEO, STAFF | — | applicationId, eventType | — | — |
 | `interviews` | `applicationInterview` | CEO, STAFF | CEO, STAFF | applicationId, jobPostingId | applicationId, jobPostingId, roundType, scheduledAt, completedAt, result, notes, recordedById | same as create |

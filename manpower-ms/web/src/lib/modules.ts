@@ -26,7 +26,6 @@ export const MODULES: ModuleDef[] = [
   { key: 'applications', title: 'Applications', description: 'See each applicant’s progress.', icon: FileText, anyOf: ['CEO', 'STAFF'], path: '/applications' },
   { key: 'interviews', title: 'Interviews', description: 'Schedule interviews and record applicant results.', icon: CalendarCheck, anyOf: ['CEO', 'STAFF'], path: '/interviews' },
   { key: 'demands', title: 'Job orders', description: 'Manage job orders, jobs, and prices.', icon: Wallet, anyOf: ['CEO', 'STAFF'], path: '/demands' },
-  { key: 'job-titles', title: 'Job titles', description: 'Add or change job titles.', icon: FileText, anyOf: ['CEO', 'STAFF'], path: '/job-titles' },
   { key: 'companies', title: 'Companies', description: 'Find and update company records.', icon: UsersThree, anyOf: ['CEO', 'STAFF'], path: '/companies' },
   { key: 'agencies', title: 'Agencies', description: 'Manage foreign agencies and agency-company links.', icon: UsersThree, anyOf: ['CEO', 'STAFF'], path: '/agencies' },
   { key: 'finance', title: 'Finance', description: 'Record payments, costs and refunds.', icon: Wallet, anyOf: ['CEO', 'STAFF'], path: '/finance' },

@@ -211,47 +211,40 @@ function FieldError({ value }: { value?: string }) {
   ) : null;
 }
 
+// Named stages without numbers (owner decision, GW-REV-019): a check for done, a filled dot for
+// the current stage and an empty ring for what is still to come.
 function StepProgress({ current }: { current: Step }) {
   return (
-    <nav aria-label="Register applicant progress">
-      <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <nav aria-label="Applicant registration progress" className="w-full">
+      <ol className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {stepLabels.map((label, index) => {
-          const number = (index + 1) as Step;
-          const active = current === number;
-          const completed = current > number;
-
+          const stage = (index + 1) as Step;
+          const active = current === stage;
+          const completed = current > stage;
           return (
-            <li key={label} className="min-w-0">
+            <li key={label}>
               <div
-                className={`flex h-full items-center gap-2 rounded-lg border p-2.5 ${
-                  active
-                    ? 'border-primary bg-soft-matcha'
-                    : completed
-                      ? 'border-primary/40'
-                      : 'border-line'
-                }`}
                 aria-current={active ? 'step' : undefined}
+                className={`flex min-h-14 items-center gap-3 rounded-xl border px-3 py-2.5 transition-colors duration-300 ${
+                  active ? 'border-primary bg-soft-matcha' : completed ? 'border-primary/40 bg-surface' : 'border-line bg-surface'
+                }`}
               >
                 <span
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                    active
-                      ? 'bg-primary text-white'
-                      : completed
-                        ? 'bg-soft-matcha text-primary'
-                        : 'bg-surface text-muted'
+                  aria-hidden="true"
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 ${
+                    active ? 'border-primary bg-bg' : completed ? 'border-primary bg-primary text-white' : 'border-line bg-bg'
                   }`}
                 >
-                  {number}
+                  {completed ? (
+                    <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="m3.5 8.5 3 3 6-7" /></svg>
+                  ) : active ? (
+                    <span className="h-2.5 w-2.5 rounded-full bg-primary" />
+                  ) : null}
                 </span>
-
-                <span
-                  className={`text-xs font-semibold ${
-                    active ? 'text-primary' : 'text-muted'
-                  }`}
-                >
-                  {label}
+                <span className="min-w-0">
+                  <span className={`block text-sm font-semibold ${active ? 'text-primary' : 'text-fg'}`}>{label}</span>
+                  <span className="block text-xs text-muted">{completed ? 'Done' : active ? 'In progress' : 'Up next'}</span>
                 </span>
-
               </div>
             </li>
           );
@@ -640,6 +633,7 @@ export default function RegisterApplicantPage() {
       );
 
       setLookup(response.data);
+      if (!response.data.found) return;
 
       if (
         response.data.found &&
@@ -903,7 +897,7 @@ export default function RegisterApplicantPage() {
     posting: AvailablePosting,
     checked: boolean
   ) {
-    if (checked && blockedPostings.has(posting.id)) return;
+    if (checked && (blockedPostings.has(posting.id) || selectedPostingIds.length >= 3)) return;
     setMessage(null);
     setDuplicateConflict(null);
 
@@ -1163,7 +1157,7 @@ export default function RegisterApplicantPage() {
     <div className="mx-auto max-w-5xl space-y-5">
       <PageHeader
         title="Register applicant"
-        hint="Register an applicant and create their job application."
+        hint="Find or add the applicant, confirm their passport, then create the application."
       />
 
       <StepProgress current={step} />
@@ -1188,11 +1182,7 @@ export default function RegisterApplicantPage() {
       <section className="overflow-hidden rounded-2xl border border-line bg-surface">
         {/* Current step heading */}
         <header className="border-b border-line bg-soft-matcha/50 px-4 py-5 sm:px-7">
-          <p className="text-xs font-semibold uppercase tracking-wider text-primary">
-            Step {step} of 4
-          </p>
-
-          <h2 className="mt-2 text-xl font-semibold text-fg">
+          <h2 className="text-xl font-semibold text-fg">
             {stepInfo.title}
           </h2>
 
@@ -1241,7 +1231,7 @@ export default function RegisterApplicantPage() {
                 <div className="max-w-xl">
                   <div>
                     <Field
-                      id="lookup-passport"
+                      id="lookup-passport" className="min-h-12 py-3 text-lg!"
                       label="Passport number"
                       required
                       minLength={6}
@@ -1249,6 +1239,7 @@ export default function RegisterApplicantPage() {
                       value={lookupNumber}
                       invalid={!!errors['lookup.passportNumber']}
                       onChange={(event) => {
+                        setLookup(null);
                         setLookupNumber(event.target.value);
                         setMessage(null);
                       }}
@@ -1264,7 +1255,7 @@ export default function RegisterApplicantPage() {
                 <div className="flex flex-wrap items-center gap-3 pt-2">
                   <Button
                     type="submit"
-                    disabled={busy || catalogueLoading || !lookupNumber.trim()}
+                    disabled={busy || catalogueLoading}
                   >
                     {busy ? 'Searching...' : 'Search applicant'}
                   </Button>
@@ -1273,11 +1264,12 @@ export default function RegisterApplicantPage() {
               </form>
 
               <div className="border-t border-line pt-4">
-                <Button variant="secondary" disabled={busy} onClick={() => {
-                  setLookup(null); setCandidate(null); setUsedPassportId(null);
+                {lookup?.found === false && <p role="status" className="mb-3 font-medium">No applicant found for this passport.</p>}
+                <Button variant={lookup ? "primary" : "secondary"} disabled={busy} onClick={() => {
+                  setExistingMode(false); setLookup(null); setCandidate(null); setUsedPassportId(null);
                   setPassportChoiceMade(false); setMessage(null); setErrors({}); setStep(2);
                 }}>
-                  Continue without searching
+                  {lookup ? 'Register new applicant' : 'Continue without searching'}
                 </Button>
               </div>
 
@@ -1308,10 +1300,6 @@ export default function RegisterApplicantPage() {
                   </h3>
 
                   <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
-                    <span>
-                      Applicant ID: {candidate.id}
-                    </span>
-
                     {candidate.candidateCode && (
                       <span>
                         Code: {candidate.candidateCode}
@@ -1327,9 +1315,7 @@ export default function RegisterApplicantPage() {
 
                   {lookup?.found && (
                     <p className="mt-3 text-sm leading-6 text-fg">
-                      An existing applicant was found using this
-                      passport. Use this record instead of creating
-                      another applicant.
+                      Passport status · {lookup.status ? statusLabel(lookup.status) : 'Unknown'}. Review the passport before continuing.
                     </p>
                   )}
 
@@ -1341,24 +1327,13 @@ export default function RegisterApplicantPage() {
                         setStep(3);
                       }}
                     >
-                      Continue to passport →
+                      Continue to passport
                     </Button>
                   </div>
                 </section>
               ) : (
                 <>
-                  {lookup && !lookup.found && (
-                    <div className="rounded-lg border border-line bg-bg px-4 py-3">
-                      <p className="text-sm font-semibold text-fg">
-                        No existing applicant found
-                      </p>
 
-                      <p className="mt-1 text-sm text-muted">
-                        You can now register a new applicant or
-                        search by name, phone or applicant code.
-                      </p>
-                    </div>
-                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -1370,7 +1345,7 @@ export default function RegisterApplicantPage() {
 
                       <p className="mt-1 text-sm text-muted">
                         {existingMode
-                          ? 'Enter the applicant ID to continue.'
+                          ? 'Search by name, phone or applicant code.'
                           : 'Enter the personal information and passport details.'}
                       </p>
                     </div>
@@ -1385,8 +1360,8 @@ export default function RegisterApplicantPage() {
                       }}
                     >
                       {existingMode
-                        ? '← Register new applicant'
-                        : 'Find existing applicant →'}
+                        ? 'Register new applicant'
+                        : 'Find existing applicant'}
                     </button>
                   </div>
 
@@ -1997,7 +1972,10 @@ export default function RegisterApplicantPage() {
                 )}
               </section>
 
-              <div className="flex flex-wrap justify-end border-t border-line pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
+                <Button type="button" variant="secondary" disabled={busy} onClick={goBack}>
+                  Back
+                </Button>
                 <Button
                   type="button"
                   disabled={busy || !passportListReady}
@@ -2007,7 +1985,7 @@ export default function RegisterApplicantPage() {
                     setStep(4);
                   }}
                 >
-                  Continue to application →
+                  Continue to application
                 </Button>
               </div>
             </div>
@@ -2161,7 +2139,7 @@ export default function RegisterApplicantPage() {
                   </h3>
 
                   <p className="mt-1 text-xs leading-5 text-muted">
-                    Choose jobs in the applicant’s order of preference.
+                    Choose one to three jobs in order of preference.
                   </p>
                 </div>
 
@@ -2229,8 +2207,8 @@ export default function RegisterApplicantPage() {
                     Available jobs
                   </p>
 
-                  <span className="rounded-full bg-soft-matcha px-3 py-1 text-xs font-semibold text-primary">
-                    {selectedPostingIds.length} selected
+                  <span className="rounded-full bg-soft-matcha px-3 py-1 text-sm font-semibold text-primary">
+                    {selectedPostingIds.length} of 3 selected {selectedPostingIds.length === 3 && "· Remove a choice to replace it"}
                   </span>
                 </div>
 
@@ -2258,7 +2236,7 @@ export default function RegisterApplicantPage() {
                         <input
                           type="checkbox"
                           className="mt-1 h-4 w-4 shrink-0 accent-primary"
-                          disabled={Boolean(existing) || !openPostingsReady}
+                          disabled={Boolean(existing) || !openPostingsReady || (!selected && selectedPostingIds.length >= 3)}
                           checked={selected && !existing}
                           onChange={(event) =>
                             togglePosting(
@@ -2382,7 +2360,10 @@ export default function RegisterApplicantPage() {
 
               {/* Final action */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-5">
-                <p className="max-w-sm text-xs leading-5 text-muted">
+                <Button type="button" variant="secondary" disabled={busy} onClick={goBack}>
+                  Back
+                </Button>
+                <p className="max-w-sm flex-1 text-sm leading-5 text-muted">
                   {!openPostingsReady ? 'Checking open applications before you can save.' : !selectablePostings.length ? 'There is no job this applicant can apply for right now.' : selectedPostingIds.length ? (passportNeedsRenewal ? 'The application will be saved as Waiting until the renewed passport is added.' : 'Review the applicant, passport and job choices before creating the application.') : 'Choose at least one job to continue.'}
                 </p>
 
@@ -2410,14 +2391,15 @@ export default function RegisterApplicantPage() {
           {/* BACK NAVIGATION                                               */}
           {/* ============================================================= */}
 
-          {step > 1 && (
+          {/* Stages 3 and 4 show Back inside their own action bar. */}
+          {(step === 2 || (step > 2 && !candidate)) && (
             <div className="mt-6 border-t border-line pt-4">
               <Button
                 variant="secondary"
                 disabled={busy}
                 onClick={goBack}
               >
-                ← Back
+                Back
               </Button>
             </div>
           )}

@@ -8,7 +8,6 @@ if (hmacKey.length !== 32 || encKey.length !== 32 || hmacKey.equals(encKey)) {
   throw new Error('PASSPORT_HMAC_KEY and PASSPORT_ENC_KEY must be different base64 values of 32 bytes');
 }
 
-export const PASSPORT_KEY_VERSION = 1;
 
 export const normalizePassport = (s: string) => s.toUpperCase().replace(/[\s-]/g, '');
 

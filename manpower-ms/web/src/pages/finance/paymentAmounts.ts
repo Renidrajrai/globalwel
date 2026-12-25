@@ -1,5 +1,5 @@
-
-
+// Payment methods stay free text in the API, so this list only guides entry.
+export const PAYMENT_METHODS = ['Cash', 'Bank transfer', 'Cheque', 'Mobile wallet', 'Other'];
 export const centsOf = (value: string | number | null | undefined) => Math.round(Number(value || 0) * 100);
 
 const sumCents = (rows: any[] | null | undefined, field: string) => (rows ?? []).reduce((total, row) => total + centsOf(row?.[field]), 0);

@@ -6,6 +6,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import 'dotenv/config';
 import { app } from '../src/app';
+import { reportSheets } from '../src/routes/finance';
 import { prisma } from '../src/db';
 import { env } from '../src/config/env';
 import { hashPassword } from '../src/lib/password';
@@ -42,11 +43,12 @@ async function run() {
     return { origin, cookie, 'x-csrf-token': auth.csrfToken };
   }
 
+  let profileId: number | undefined;
   let uploaded: { id: number } | null = null;
   let inactiveFixture: { agencyId: number; companyId: number; linkId: number; demandId: number; jobPostingId: number; candidateId: number } | null = null;
   let linkedCompanyFixture: { companyId: number; linkId: number } | null = null;
   const gwFixture = { candidateIds: [] as number[], demandIds: [] as number[], postingIds: [] as number[], priceVersionIds: [] as number[] };
-  const finFixture = { templateIds: [] as number[], expenseIds: [] as number[], categoryIds: [] as number[] };
+  const finFixture = { templateIds: [] as number[], applicationIds: [] as number[], expenseIds: [] as number[], categoryIds: [] as number[] };
   let financeFixture: { agencyId: number; companyId: number; linkId: number; demandId: number; jobPostingId: number; priceVersionId: number; candidateId: number; applicationId: number } | null = null;
 
   try {
@@ -148,6 +150,11 @@ async function run() {
     linkedCompanyFixture = { companyId: linked.data.company.id, linkId: linked.data.link.id };
     const duplicateLink = await fetch(`${base}/api/catalogue/links`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ agencyId: agency.id, companyId: company.id, startedAt: '2026-01-04', endedAt: null, status: 'ACTIVE' }) });
     assert.equal(duplicateLink.status, 409, 'duplicate active agency-company relationships are rejected');
+    const companyHistory = await fetch(`${base}/api/catalogue/links/history?companyId=${linked.data.company.id}`, { headers });
+    assert.equal(companyHistory.status, 200);
+    const historyRows = (await companyHistory.json()) as { data: { agency: { country: { id: number } } }[] };
+    assert.equal(historyRows.data[0]?.agency.country.id, agency.countryId, 'company link history includes the agency country');
+    assert.equal((await fetch(`${base}/api/catalogue/links/history?companyId=abc`, { headers })).status, 400, 'bad link history ids are rejected');
 
     const unavailable = await fetch(`${base}/api/intake/applications`, {
       method: 'POST',
@@ -172,6 +179,10 @@ async function run() {
     const activeDemand = await prisma.demand.create({ data: { agencyCompanyLinkId: activeLink.id, demandReference: `FIN-SMOKE-${suffix}`, receivedAt: new Date('2026-01-02'), status: 'ACTIVE' } });
     const activePosting = await prisma.jobPosting.create({ data: { demandId: activeDemand.id, jobTitleId: jobTitle.id, vacancies: 5, salaryAmount: 1000, salaryCurrency: 'NPR', status: 'ACTIVE' } });
     const price = await prisma.jobPriceVersion.create({ data: { jobPostingId: activePosting.id, standardAmount: 100000, currency: 'NPR', effectiveFrom: new Date('2026-01-01') } });
+    const jobOrder = (await (await fetch(`${base}/api/catalogue/demands/${activeDemand.id}`, { headers })).json()) as { data: { link: { company: { id: number } }; jobPostings: { id: number; priceVersions: { id: number }[] }[] } };
+    assert.equal(jobOrder.data.link.company.id, activeCompany.id, 'job order detail includes the company');
+    assert.deepEqual(jobOrder.data.jobPostings.map(p => [p.id, p.priceVersions.map(v => v.id)]), [[activePosting.id, [price.id]]], 'job order detail includes postings with price history');
+    assert.equal((await fetch(`${base}/api/catalogue/demands/2147483647`, { headers })).status, 404, 'missing job order is 404');
     const financeCandidate = await prisma.candidate.create({ data: { candidateCode: `FIN-CAND-${suffix}`, firstName: 'Finance', lastName: 'Smoke', phone: `fin-${suffix}` } });
     const currentPassportNumber = `NP${randomUUID().replaceAll('-', '').slice(0, 8).toUpperCase()}`;
     await prisma.candidatePassport.create({ data: { candidateId: financeCandidate.id, storedFileId: uploaded.id, passportNumberCipher: encryptPassport(currentPassportNumber), passportLookupHash: passportHmac(currentPassportNumber), issueDate: new Date('2024-01-01'), expiryDate: new Date('2034-01-01'), isCurrent: true } });
@@ -263,7 +274,6 @@ async function run() {
     assert.equal((await createApplication({ candidateId: financeCandidate.id, preferences: [{ jobPostingId: secondPosting.id }] })).status, 409, 'money-to-settle status blocks a duplicate');
     assert.equal((await createApplication({ candidateId: renewalCandidate.id, passportRenewalHold: true, preferences: [{ jobPostingId: secondPosting.id }] })).status, 409, 'on-hold application blocks a duplicate');
     console.log('GW-REV-018 same-posting duplicate checks passed.');
-
     // B-002: Home search masks passport numbers for Staff.
     const staffSearch = (await (await fetch(`${base}/api/analytics/search?q=${encodeURIComponent(financeCandidate.phone)}`, { headers: staffHeaders })).json()) as { data: { applications: { passportNumber: string | null }[] } };
     assert.ok(staffSearch.data.applications.length > 0, 'staff search finds the application');
@@ -300,7 +310,10 @@ async function run() {
     assert.ok(found.data.some((item: { id: number }) => item.id === activeDemand.id));
     const eligible = await requestInterview(`/interview-demands/${activeDemand.id}/applicants?jobPostingId=${activePosting.id}`, 200);
     assert.deepEqual(eligible.data.map((a: { applicationId: number }) => a.applicationId), applicationIds);
-    const batchWhere = { applicationId: { in: applicationIds }, scheduledAt: new Date(batch.scheduledAt) };
+    const batchWhere = { OR: [
+      { applicationId: applicationIds[0], scheduledAt: new Date(batch.scheduledAt) },
+      { applicationId: applicationIds[1], scheduledAt: new Date('2026-12-10T04:35:00.000Z') },
+    ] };
     for (const invalid of [{ applicationIds: [] }, { applicationIds: [applicationIds[0], applicationIds[0]] },
       { applicationIds: [...applicationIds, 2147483647] }, { jobPostingId: posting.id },
       { roundType: 'Unknown' }, { notes: 'x'.repeat(1001) }, { scheduledAt: 'invalid' }]) {
@@ -323,9 +336,7 @@ async function run() {
     await requestInterview(closingPath, 409, headers, 'PATCH', { ...completed, status: 'CLOSED_UNSUCCESSFULLY' });
     const injectedBody = { candidateId: financeFixture!.candidateId, applicationCode: `INJECT-${randomUUID().slice(0, 8)}`, sourceType: 'DIRECT', currency: 'NPR', selectedJobPostingId: financeFixture!.jobPostingId, priceVersionId: financeFixture!.priceVersionId, agreedTotalSnapshot: 1, agreedBaseAmount: 1 };
     const injected = await fetch(base + '/api/resource/applications', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify(injectedBody) });
-    assert.equal(injected.status, 400, 'generic application create cannot set the agreed price');
-    const injectedFields = ((await injected.json()) as { fields?: Record<string, string> }).fields ?? {};
-    assert.deepEqual(Object.keys(injectedFields).sort(), ['agreedBaseAmount', 'agreedTotalSnapshot', 'priceVersionId', 'selectedJobPostingId'], 'each protected price field is named');
+    assert.equal(injected.status, 403, 'applications cannot be created or priced through the generic route');
     assert.equal(await prisma.application.count({ where: { applicationCode: injectedBody.applicationCode } }), 0, 'no application was created');
     const genericClose = await fetch(base + '/api/resource/applications/' + financeApplication.id, {
       method: 'PATCH', headers: { ...headers, 'content-type': 'application/json' },
@@ -333,6 +344,9 @@ async function run() {
     });
     assert.equal(genericClose.status, 403);
     assert.equal((await prisma.application.findUniqueOrThrow({ where: { id: financeApplication.id } })).closedAt, null);
+    const me = (await (await fetch(base + '/api/auth/me', { headers })).json()) as { user: { id: number } };
+    const selfLock = await fetch(base + '/api/admin/users/' + me.user.id, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ status: 'DISABLED' }) });
+    assert.equal(selfLock.status, 409, 'a CEO cannot deactivate their own account');
     console.log('Application closure rejection checks passed.');
 
     const interviewPath = `/applications/${financeApplication.id}/interviews`;
@@ -342,23 +356,8 @@ async function run() {
     const listPath = () => '/interviews?' + listParams.toString();
 
     await requestInterview(listPath(), 401, { origin });
-    const options = await requestInterview('/interview-options?q=' + encodeURIComponent(financeCandidate.phone), 200, headers);
-    assert.deepEqual(options.data.map((option: { id: number }) => option.id), [heldApplication.id, financeApplication.id]);
-    const option = options.data[1];
-    assert.equal(option.status, (await prisma.application.findUniqueOrThrow({ where: { id: financeApplication.id } })).status);
-    assert.equal(option.selectedJobPostingId, activePosting.id);
-    assert.equal(option.candidate.id, financeCandidate.id);
-    assert.equal(option.candidate.phone, financeCandidate.phone);
-    assert.equal('currency' in option, false);
-    assert.deepEqual(option.preferences, [{
-      jobPostingId: activePosting.id, preferenceOrder: 1,
-      jobPosting: {
-        id: activePosting.id, jobTitle: { name: jobTitle.name },
-        demand: { demandReference: activeDemand.demandReference, link: { company: { name: activeCompany.name }, agency: { name: activeAgency.name } } },
-      },
-    }]);
-    const applicationCode = option.applicationCode as string;
-    assert.equal((await requestInterview('/interview-options?q=' + encodeURIComponent(applicationCode), 200)).data[0].id, financeApplication.id);
+    // Interview search goes through /interviews; the unused /interview-options route was removed.
+    const applicationCode = (await prisma.application.findUniqueOrThrow({ where: { id: financeApplication.id } })).applicationCode;
 
     await prisma.applicationJobPreference.create({
       data: { applicationId: heldApplication.id, jobPostingId: posting.id, preferenceOrder: 2 },
@@ -463,6 +462,8 @@ async function run() {
     assert.equal((await markPaid(headers)).status, 200, 'CEO records an expense payment');
     const paidExpense = await prisma.companyExpense.findUniqueOrThrow({ where: { id: expense.id } });
     assert.equal(paidExpense.paymentMethod, 'Bank transfer');
+    assert.equal((await fetch(`${base}/api/finance/company-expenses/${expense.id}`, { method: 'PATCH', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ paymentStatus: 'paid' }) })).status, 200, 'status-only expense update is accepted');
+    assert.equal((await prisma.companyExpense.findUniqueOrThrow({ where: { id: expense.id } })).paymentMethod, 'Bank transfer', 'fields left out of an expense update are kept');
     assert.equal(Number(paidExpense.amount), 200, 'payment update cannot change the expense amount');
     const usdExpense = await prisma.companyExpense.create({ data: { applicationId: financeApplication.id, expenseCategoryId: category.id, description: 'USD cost', amount: 1, currency: 'USD', expenseDate: new Date('2026-12-01'), paymentStatus: 'PAID' } });
     finFixture.expenseIds.push(usdExpense.id);
@@ -484,11 +485,16 @@ async function run() {
       assert.equal(rejected.status, 400, `a deduction cannot link to ${label}`);
       assert.match(((await rejected.json()) as { error: string }).error, reason, `refusal explains ${label}`);
     }
+    for (const [lines, label] of [[[...draftLines(expense.id), ...draftLines(expense.id)], 'deducted twice'], [[{ ...draftLines(expense.id)[0], retainedAmount: 200.01 }], 'deducted above its cost']] as const)
+      assert.equal((await jsonPost(`/api/finance/settlements/${settlement.id}`, { reason: 'Cancellation before departure', lines }, headers, 'PUT')).status, 400, `an expense cannot be ${label}`);
     const afterRejected = await linkedLines();
     assert.equal(afterRejected.length, 2, 'rejected edits leave the draft lines in place');
     assert.equal(afterRejected.filter((line) => line.companyExpenseId === expense.id).length, 1, 'rejected edits keep the existing expense link');
     assert.equal(Number((await prisma.applicationSettlement.findUniqueOrThrow({ where: { id: settlement.id } })).refundDue), 2000, 'linking does not change the refund due');
     assert.equal((await fetch(`${base}/api/finance/settlements/${settlement.id}/approve`, { method: 'POST', headers })).status, 200, 'CEO can approve settlement');
+    const lateReceipt = await pay(1);
+    assert.equal(lateReceipt.status, 409, 'no receipt after an approved refund calculation');
+    assert.match(((await lateReceipt.json()) as { error: string }).error, /refund calculation/, 'late receipt is refused for the approved refund calculation');
     const refund = (amountRefunded: number) => fetch(`${base}/api/finance/refund-payments`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ settlementId: settlement.id, amountRefunded, currency: 'NPR', receiptFileId: null }) });
     assert.equal((await refund(1500)).status, 201, 'partial refund can be recorded');
     assert.equal((await refund(600)).status, 409, 'cumulative refunds cannot exceed approved refund due');
@@ -506,11 +512,128 @@ async function run() {
     assert.ok(!('settlement' in staffDetail.data), 'staff application detail omits CEO-only settlement information');
     const staffFinance = ((await (await fetch(`${base}/api/finance/application/${financeApplication.id}`, { headers: staffHeaders })).json()) as { data: Record<string, unknown> }).data;
     assert.ok(!('refundDue' in staffFinance) && !('commissionAgreed' in staffFinance), 'staff finance summary omits settlement and commission amounts');
+    // Simple payments: an amount alone creates the plan and fills the oldest amounts due first.
+    const simpleTemplate = await prisma.paymentPlanTemplate.create({ data: { name: `Simple pay ${suffix}`, currency: 'XTS', stages: { create: [{ sequenceNumber: 1, milestoneName: 'First', percentage: 40 }, { sequenceNumber: 2, milestoneName: 'Second', percentage: 60 }] } } });
+    finFixture.templateIds.push(simpleTemplate.id);
+    await prisma.paymentPlanTemplate.update({ where: { id: simpleTemplate.id }, data: { status: 'ACTIVE' } });
+    const simpleApp = await prisma.application.create({ data: { candidateId: financeCandidate.id, applicationCode: `PAY-${suffix}`, sourceType: 'DIRECT', status: 'ACTIVE', currency: 'XTS', agreedBaseAmount: 100, agreedTotalSnapshot: 100, additionalCharges: { create: { description: 'Medical', amount: 50, currency: 'XTS', status: 'APPROVED' } } } });
+    finFixture.applicationIds.push(simpleApp.id);
+    const paySimple = (amountReceived: number) => jsonPost('/api/finance/payments', { applicationId: simpleApp.id, amountReceived, currency: 'XTS' }, staffHeaders);
+    const dueNow = async () => ((await (await fetch(`${base}/api/finance/application/${simpleApp.id}`, { headers: staffHeaders })).json()) as { data: { due: { label: string; remaining: string }[] } }).data.due.map((item) => [item.label, Number(item.remaining)]);
+    assert.deepEqual(await dueNow(), [['Recruitment price', 100], ['Medical', 50]], 'the full price is due before a plan exists');
+    assert.equal((await paySimple(150.01)).status, 409, 'a payment above the balance is refused');
+    assert.equal(await prisma.applicationPaymentPlan.count({ where: { applicationId: simpleApp.id } }), 0, 'a refused payment leaves no plan behind');
+    assert.equal((await paySimple(45.5)).status, 201, 'staff record a payment with only an amount');
+    assert.deepEqual(await dueNow(), [['Second', 54.5], ['Medical', 50]], 'the first stage is filled before the second');
+    const accountRow = async (auth: HeaderBag) => ((await (await fetch(`${base}/api/finance/accounts?show=due&q=PAY-${suffix}`, { headers: auth })).json()) as { data: { rows: Record<string, any>[] } }).data.rows[0]!;
+    assert.deepEqual([Number((await accountRow(headers)).received), Number((await accountRow(headers)).balance)], [45.5, 104.5], 'the applicant balance follows the payment');
+    assert.ok('expenses' in await accountRow(headers) && !('expenses' in await accountRow(staffHeaders)), 'expenses stay CEO-only in the applicant list');
+    assert.equal((await paySimple(104.5)).status, 201, 'the remaining balance can be paid at once');
+    assert.equal(await accountRow(headers), undefined, 'a fully paid applicant leaves the balance-due list');
+    assert.equal((await prisma.applicationAdditionalCharge.findFirstOrThrow({ where: { applicationId: simpleApp.id } })).status, 'PAID');
+    const simpleExpense = await prisma.companyExpense.create({ data: { applicationId: simpleApp.id, expenseCategoryId: category.id, description: 'Bus fare', amount: 5, currency: 'XTS', expenseDate: new Date('2026-12-01'), paymentStatus: 'PAID' } });
+    finFixture.expenseIds.push(simpleExpense.id);
+    const movements = async (auth: HeaderBag) => ((await (await fetch(`${base}/api/finance/transactions?q=PAY-${suffix}`, { headers: auth })).json()) as { data: { rows: { kind: string }[]; total: number } }).data;
+    assert.deepEqual((await movements(headers)).rows.map((row) => row.kind), ['PAYMENT', 'PAYMENT', 'EXPENSE'], 'the CEO sees every movement');
+    assert.deepEqual((await movements(staffHeaders)).rows.map((row) => row.kind), ['PAYMENT', 'PAYMENT'], 'STAFF see applicant payments only');
+    assert.equal((await fetch(`${base}/api/finance/transactions?kind=EXPENSE`, { headers: staffHeaders })).status, 403, 'STAFF cannot ask for expenses');
+    console.log('Simple payment, applicant balance and money history checks passed.');
+
+    // One expense form: when the applicant pays it back, it can be paid straight away.
+    const addExpense = (extra: object, auth = headers) => jsonPost('/api/finance/company-expenses', { applicationId: simpleApp.id, expenseCategoryId: category.id, description: '=Insurance', amount: 20, currency: 'XTS', expenseDate: '2026-12-02', paymentStatus: 'UNPAID', ...extra }, auth);
+    assert.equal((await addExpense({ applicantPays: true }, staffHeaders)).status, 403, 'STAFF cannot record company expenses');
+    assert.equal((await addExpense({ applicantPays: true, currency: 'NPR' })).status, 400, 'an expense in another currency cannot be charged');
+    assert.equal(await prisma.companyExpense.count({ where: { applicationId: simpleApp.id } }), 1, 'a refused expense is not half saved');
+    const charged = await addExpense({ applicantPays: true });
+    assert.equal(charged.status, 201);
+    const chargedId = ((await charged.json()) as { data: { id: number } }).data.id;
+    finFixture.expenseIds.push(chargedId);
+    assert.deepEqual(await dueNow(), [['=Insurance', 20]], 'the expense is payable at once');
+    const chargeExpense = (id: number, auth = headers) => jsonPost(`/api/finance/company-expenses/${id}/charge`, {}, auth);
+    assert.equal((await chargeExpense(chargedId)).status, 409, 'an expense is charged only once');
+    assert.equal((await chargeExpense(simpleExpense.id, staffHeaders)).status, 403, 'STAFF cannot charge an expense');
+    assert.equal((await chargeExpense(simpleExpense.id)).status, 201, 'an earlier expense can be charged later');
+    assert.equal((await paySimple(20)).status, 201, 'the applicant pays the expense back');
+    assert.deepEqual(await dueNow(), [['Bus fare', 5]]);
+
+    const report = async (isCeo: boolean, from?: string, to?: string) => Object.fromEntries((await reportSheets(isCeo, from, to)).map((item) => [item.sheet, (item.data as ({ value: unknown } | null)[][]).map((row) => row.map((cell) => cell?.value))]));
+    const ceoReport = await report(true, '2026-12-02', '2026-12-02');
+    assert.deepEqual(Object.keys(ceoReport), ['Summary', 'Applicants', 'Money history', 'Expenses']);
+    const expenseRows = ceoReport.Expenses!.filter((row) => row[2] === simpleApp.applicationCode);
+    assert.deepEqual(expenseRows.map((row) => [row[3], row[7], row[8], row[10], row[11]]), [['=Insurance', 20, 'No', 'Yes', 20]], 'the report keeps to its dates and shows what was paid back');
+    assert.ok(!ceoReport['Money history']!.some((row) => row[4] === '=Insurance'), 'an unpaid expense is not money out');
+    assert.deepEqual(Object.keys(await report(false)), ['Applicants', 'Money history'], 'STAFF reports leave out CEO sheets');
+    assert.ok((await report(false))['Money history']!.slice(1).every((row) => row[3] === 'Received from applicant'), 'STAFF reports list applicant payments only');
+    const exported = await fetch(`${base}/api/finance/export?from=2026-12-01&to=2026-12-31`, { headers: staffHeaders });
+    assert.equal(exported.status, 200);
+    assert.equal(Buffer.from(await exported.arrayBuffer()).subarray(0, 2).toString(), 'PK', 'the report is a real Excel file');
+    assert.equal((await fetch(`${base}/api/finance/export?from=2026-12-31&to=2026-12-01`, { headers })).status, 400);
+    assert.equal((await fetch(`${base}/api/finance/export`)).status, 401, 'the report needs a sign in');
+    console.log('Expense repayment and Excel report checks passed.');
+    const thirdDemand = await prisma.demand.create({ data: { agencyCompanyLinkId: activeLink.id, demandReference: `FIN-SMOKE-3-${suffix}`, receivedAt: new Date('2026-01-02'), status: 'ACTIVE' } });
+    const thirdPosting = await prisma.jobPosting.create({ data: { demandId: thirdDemand.id, jobTitleId: jobTitle.id, vacancies: 5, salaryAmount: 1000, salaryCurrency: 'NPR', status: 'ACTIVE' } });
+    gwFixture.demandIds.push(thirdDemand.id);
+    gwFixture.postingIds.push(thirdPosting.id);
+    const thirdPrice = await prisma.jobPriceVersion.create({ data: { jobPostingId: thirdPosting.id, standardAmount: 90000, currency: 'NPR', effectiveFrom: new Date('2026-01-01') } });
+    gwFixture.priceVersionIds.push(thirdPrice.id);
+    const attemptCandidate = await prisma.candidate.create({ data: { candidateCode: `ATT-CAND-${suffix}`, firstName: 'Nopassport', lastName: 'Smoke', phone: `att-${suffix}` } });
+    const candidateId019 = attemptCandidate.id;
+    gwFixture.candidateIds.push(candidateId019);
+    const choices = [activePosting.id, secondPosting.id, thirdPosting.id];
+    const attempt = (...ids: number[]) => createApplication({
+      candidateId: candidateId019, noPassport: true, preferences: ids.map(jobPostingId => ({ jobPostingId })),
+    });
+    assert.equal((await attempt()).status, 400);
+    assert.equal((await attempt(choices[0], choices[0])).status, 400);
+    assert.equal((await attempt(...choices, posting.id)).status, 400);
+    for (const resource of ['applications', 'preferences']) {
+      assert.equal((await jsonPost('/api/resource/' + resource, { candidateId: candidateId019 }, headers)).status, 403);
+    }
+    const pendingAttempt = await attempt(...choices);
+    assert.equal(pendingAttempt.status, 201);
+    const attemptId = (await pendingAttempt.json() as { data: { id: number } }).data.id;
+    for (const choice of choices) assert.equal((await attempt(choice)).status, 409);
+    const selection = await fetch(base + '/api/intake/applications/' + attemptId + '/select-posting', {
+      method: 'POST', headers: json, body: JSON.stringify({ jobPostingId: choices[0] }),
+    });
+    assert.equal(selection.status, 200);
+    const history = () => prisma.applicationJobPreference.findMany({
+      where: { applicationId: attemptId }, orderBy: { preferenceOrder: 'asc' },
+    });
+    const profileUrl = base + '/api/files?profileFor=' + candidateId019;
+    const photoHeaders = { ...staffHeaders, 'content-type': 'image/png' };
+    assert.equal((await fetch(profileUrl, { method: 'POST', headers: photoHeaders, body: 'invalid' })).status, 400);
+    const photo = await fetch(profileUrl, { method: 'POST', headers: photoHeaders,
+      body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') });
+    assert.equal(photo.status, 201);
+    profileId = (await photo.json() as { data: { id: number } }).data.id;
+    for (const actor of [headers, staffHeaders]) {
+      const detail = await fetch(base + '/api/intake/applications/' + attemptId, { headers: actor });
+      const { data } = await detail.json() as { data: { candidate: { documents: unknown[] } } };
+      assert.deepEqual(data.candidate.documents, [{ storedFileId: profileId }]);
+      assert.equal((await fetch(base + '/api/files/' + profileId, { headers: actor })).status, 200);
+    }
+    const other = await fetch(base + '/api/resource/candidates/' + emptyCandidate.id, { headers: staffHeaders });
+    assert.deepEqual((await other.json() as { data: { documents: unknown[] } }).data.documents, []);
+    const recorded = await history();
+    assert.deepEqual(recorded.map(row => row.outcome), ['SELECTED', 'NOT_SELECTED', 'NOT_SELECTED']);
+    assert.equal((await attempt(activePosting.id)).status, 409);
+    assert.equal((await attempt(secondPosting.id)).status, 201);
+    assert.equal((await attempt(thirdPosting.id)).status, 201);
+    assert.equal((await attempt(thirdPosting.id)).status, 409);
+    await prisma.application.update({ where: { id: attemptId }, data: { status: 'CLOSED_UNSUCCESSFULLY', closedAt: new Date() } });
+    assert.equal((await attempt(activePosting.id)).status, 201);
+    assert.deepEqual(await history(), recorded);
+    console.log('GW-REV-019 preference lifecycle and profile photo checks passed.');
+
+
     console.log('API smoke checks passed: role controls, component-free price selection, applicant charges and allocations, itemised settlement, partial-refund limits, and private files.');
   } finally {
+    await prisma.candidatePayment.deleteMany({ where: { applicationId: { in: finFixture.applicationIds } } }).catch(() => undefined);
     await prisma.settlementLine.updateMany({ where: { companyExpenseId: { in: finFixture.expenseIds } }, data: { companyExpenseId: null } }).catch(() => undefined);
     await prisma.companyExpense.deleteMany({ where: { id: { in: finFixture.expenseIds } } }).catch(() => undefined);
     await prisma.expenseCategory.deleteMany({ where: { id: { in: finFixture.categoryIds } } }).catch(() => undefined);
+    await prisma.application.deleteMany({ where: { id: { in: finFixture.applicationIds } } }).catch(() => undefined);
     await prisma.paymentPlanTemplate.updateMany({ where: { id: { in: finFixture.templateIds } }, data: { status: 'DRAFT' } }).catch(() => undefined);
     await prisma.paymentPlanStage.deleteMany({ where: { paymentPlanTemplateId: { in: finFixture.templateIds } } }).catch(() => undefined);
     await prisma.paymentPlanTemplate.deleteMany({ where: { id: { in: finFixture.templateIds } } }).catch(() => undefined);
@@ -555,6 +678,10 @@ async function run() {
       await prisma.agencyCompanyLink.delete({ where: { id: financeFixture.linkId } }).catch(() => undefined);
       await prisma.overseasAgency.delete({ where: { id: financeFixture.agencyId } }).catch(() => undefined);
       await prisma.company.delete({ where: { id: financeFixture.companyId } }).catch(() => undefined);
+    }
+    if (profileId) {
+      const file = await prisma.storedFile.delete({ where: { id: profileId } });
+      await unlink(path.resolve(process.cwd(), env.FILES_DIR, file.storageKey));
     }
     if (uploaded) {
       const storedFile = await prisma.storedFile.findUnique({ where: { id: uploaded.id }, select: { storageKey: true } });

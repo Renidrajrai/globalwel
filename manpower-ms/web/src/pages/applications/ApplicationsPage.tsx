@@ -1,3 +1,4 @@
+import { ApplicantPhoto } from '../shared/ApplicantPhoto';
 import { statusLabel } from '../../lib/labels';
 import { useState, type JSX } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -31,12 +32,12 @@ export function ApplicationsPage(): JSX.Element {
       <PageHeader
         title="Applications"
         hint="Find applications by code, status or source and follow recruitment progress."
-        actions={<Button onClick={() => navigate('/intake')}>New register applicant</Button>}
+        actions={<Button onClick={() => navigate('/intake')}>Register applicant</Button>}
       />
       <div className="mt-6 flex flex-wrap items-end gap-3">
-        <label className="title-4 flex w-full flex-col gap-1 sm:min-w-[24rem] sm:flex-1">
+        <label className="title-4 flex w-full flex-col gap-1 sm:min-w-[28rem] sm:flex-1 lg:max-w-3xl">
           Search
-          <input value={q} placeholder="Search by name, phone or code" onChange={(e) => { setQ(e.target.value); setPage(1); }} className={controlClass} />
+          <input type="search" value={q} placeholder="Search by name, phone or code" onChange={(e) => { setQ(e.target.value); setPage(1); }} className={controlClass + " min-h-12 py-3 text-lg!"} />
         </label>
         <label className="title-4 flex w-full flex-col gap-1 sm:w-48">
           Status
@@ -63,10 +64,10 @@ export function ApplicationsPage(): JSX.Element {
                   <Link
                     to={`/applications/${row.id}`}
                     aria-label={`Open application ${row.applicationCode} for ${candidateName(row.candidate)}`}
-                    className="group block cursor-pointer rounded-lg p-1.5 transition-colors hover:bg-soft-matcha focus-visible:bg-soft-matcha focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    className="group flex items-center gap-3 cursor-pointer rounded-lg p-1.5 transition-colors hover:bg-soft-matcha focus-visible:bg-soft-matcha focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   >
-                    <span className="title-4 block underline decoration-line underline-offset-2 group-hover:decoration-primary">{candidateName(row.candidate)}</span>
-                    <span className="caption-5 mt-1 block text-muted group-hover:text-fg">{row.applicationCode}</span>
+                    <ApplicantPhoto person={row.candidate} small /><span><span className="title-4 block underline decoration-line underline-offset-2 group-hover:decoration-primary">{candidateName(row.candidate)}</span>
+                    <span className="caption-5 mt-1 block text-muted group-hover:text-fg">{row.applicationCode}</span></span>
                   </Link>
                 </td>
                 <td className="body-6 p-3">{statusLabel(row.sourceType)}</td>

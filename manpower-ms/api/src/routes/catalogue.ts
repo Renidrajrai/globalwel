@@ -85,10 +85,11 @@ catalogueRouter.post('/agencies/:id/companies', h(async (req, res) => {
 catalogueRouter.get('/links/history', h(async (req, res) => {
   const agencyId = req.query.agencyId ? Number(req.query.agencyId) : undefined;
   const companyId = req.query.companyId ? Number(req.query.companyId) : undefined;
+  if ([agencyId, companyId].some((value) => value !== undefined && (!Number.isInteger(value) || value <= 0))) throw new HttpError(400, 'agencyId and companyId must be positive whole numbers.');
   const data = await prisma.agencyCompanyLink.findMany({
     where: { ...(agencyId ? { agencyId } : {}), ...(companyId ? { companyId } : {}) },
     orderBy: [{ agencyId: 'asc' }, { startedAt: 'desc' }],
-    include: { agency: true, company: true, _count: { select: { demands: true } } },
+    include: { agency: { include: { country: true } }, company: true, _count: { select: { demands: true } } },
   });
   res.json({ data: serialize(data) });
 }));
@@ -183,6 +184,21 @@ catalogueRouter.post('/demands/with-postings', h(async (req, res) => {
   res.status(201).json({ data: { id: demand.id, demandReference: demand.demandReference } });
 }));
 
+const postingDetail = {
+  jobTitle: true, destinationCountry: true,
+  priceVersions: { include: { components: true }, orderBy: { effectiveFrom: 'desc' } },
+} satisfies Prisma.JobPostingInclude;
+
+// Job order detail page: the demand, its company/agency link and postings with price history in one read.
+catalogueRouter.get('/demands/:id', h(async (req, res) => {
+  const data = await prisma.demand.findUnique({ where: { id: idOf(req.params.id) }, include: {
+    link: { include: { company: true, agency: true } },
+    jobPostings: { orderBy: { id: 'asc' }, include: postingDetail },
+  } });
+  if (!data) throw new HttpError(404, 'Demand not found.');
+  res.json({ data: serialize(data) });
+}));
+
 catalogueRouter.get('/demands/:id/postings', h(async (req, res) => {
   const demandId = idOf(req.params.id);
   if (!(await prisma.demand.findUnique({ where: { id: demandId }, select: { id: true } })))
@@ -192,8 +208,7 @@ catalogueRouter.get('/demands/:id/postings', h(async (req, res) => {
     return res.json({ data });
   }
   const data = await prisma.jobPosting.findMany({
-    where: { demandId }, orderBy: { id: 'asc' },
-    include: { jobTitle: true, destinationCountry: true, priceVersions: { include: { components: true }, orderBy: { effectiveFrom: 'desc' } } },
+    where: { demandId }, orderBy: { id: 'asc' }, include: postingDetail,
   });
   res.json({ data: serialize(data) });
 }));

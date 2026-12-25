@@ -41,3 +41,11 @@ GW-REV-015 - The Next step checklist links to the existing workflows. Staff can 
 **2026-12-18 · GW-REV-018 WP2–WP7 and B-002.** Added API passport rules with renewal holds, the same-posting duplicate guard with links to existing applications, the open-postings endpoint, the Step 4 blocked-job display, the Applications first-cell link, the larger Applicants search and the applicant profile card. Home search now masks passport numbers for Staff. API smoke (including a concurrency check), search, catalogue and origin tests, the API type check, the web build and an in-app browser walkthrough passed.
 
 **2026-12-18 · GW-FIN-001 WP0–WP1 and safe WP2 items.** Read-only audit (cross-checked in two Codex review rounds), then: finance records made read-only on the generic resource route; plan templates and stages CEO-only with activation only through the CEO Activate route; stages cannot move between templates; generic application create refuses price fields; Finance page settlement approval fixed; settlement lines keep a validated company-expense link; zero or sub-cent commission payouts and new expenses refused; payment progress and commission paid/remaining shown from records; Overview relabelled. API smoke (with new finance checks), SQL self-test, API type check and web build passed. No schema, migration or data change.
+
+## 2026-12-19 · GW-REV-019
+
+Recruitment UI and intake changes implemented. Static, smoke and SQL checks passed. Desktop and mobile acceptance remains open. See [[GW-REV-019 — Recruitment UI and Workflow Refinement]].
+
+**2026-12-25 · Simpler finance page.** Finance now covers application money only, in three tabs. Payments need only an amount and create the payment plan when needed. Added the accounts and transactions endpoints. Type checks, web build, API smoke and a Chrome check as CEO and Staff passed. See [[Finance and Payments]].
+
+**2026-12-25 · One expense list and Excel report.** Merged additional charges and expenses on screen, linked repayments to expenses, added the Excel export and refund-deduction safeguards after a read-only Codex review. API smoke, type checks, web build and a Chrome check at 1366, 1100 and 390 px passed. See [[Finance and Payments]].

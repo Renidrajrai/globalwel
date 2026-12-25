@@ -52,7 +52,7 @@ Handler in `api/src/routes/intake.ts`, line 104.
 
 ## POST `/api/intake/candidates/:id/passports`
 
-Add a passport version and report applications on hold.
+Add a passport version and report applications on hold. The profile omits issuingCountryId and uses the existing Nepal default.
 
 **Access** · Authenticated CEO or STAFF.
 
@@ -68,9 +68,13 @@ Client files referencing this path · `web/src/pages/IntakePage.tsx`, `web/src/p
 
 Handler in `api/src/routes/intake.ts`, line 126.
 
+## PATCH `/api/intake/candidates/:id/passports/:passportId`
+
+CEO and STAFF can correct issueDate and expiryDate and optionally replace storedFileId. STAFF replacements must be their own uploads. Only CEO can supply a corrected passportNumber. Omitted values preserve the existing scan and number hash. The handler checks candidate ownership and preserves application links and current status. Success returns 200 with the passport ID in data.
+
 ## GET `/api/intake/candidates/:id/passports`
 
-List passport history with role-dependent number visibility.
+List passport history with storedFileId for scan downloads and CEO-only number visibility.
 
 **Access** · Authenticated CEO or STAFF.
 
@@ -88,7 +92,7 @@ Create an application attempt and ranked preferences.
 
 **Access** · Authenticated CEO or STAFF.
 
-**JSON body** · `candidateId` (int), `sourceType` (text · trimmed.min(2).max(30).default('DIRECT')), `referralPartnerId` (preprocess((value) => value || null, int · nullable)), `usedPassportId` (preprocess((value) => value || null, int · nullable)), `noPassport` (boolean.default(false)), `passportRenewalHold` (boolean.default(false)), `currency` (currency), `preferences` (list (see nested validator), each posting once).
+**JSON body** · `candidateId` (int), `sourceType` (text · trimmed.min(2).max(30).default('DIRECT')), `referralPartnerId` (preprocess((value) => value || null, int · nullable)), `usedPassportId` (preprocess((value) => value || null, int · nullable)), `noPassport` (boolean.default(false)), `passportRenewalHold` (boolean.default(false)), `currency` (currency), `preferences` (list (see nested validator), one to three distinct postings).
 
 **Prisma delegates directly referenced** · `candidate`, `candidatePassport`, `jobPosting`, `application`, `applicationJobPreference`.
 
@@ -138,7 +142,7 @@ Select a recorded preference and snapshot its price.
 
 **Success envelope** · `200 {data {ok}}`.
 
-**Handler restrictions** · 404 Application not found. 409 A posting is already selected. 400 Choose one of the recorded job preferences.
+**Handler restrictions** · 404 Application not found. 409 A posting is already selected. Selection writes SELECTED on the chosen row and NOT_SELECTED on other rows. Only the chosen posting remains active for duplicate checks. 400 Choose one of the recorded job preferences.
 
 Client files referencing this path · `web/src/pages/ops.tsx`.
 
@@ -213,20 +217,6 @@ List scheduled rounds in the requested time window.
 Client files referencing this path · `web/src/pages/InterviewsPage.tsx`.
 
 Handler in `api/src/routes/intake.ts`, line 387.
-
-## GET `/api/intake/interview-options`
-
-Find applications for interview scheduling by search term.
-
-**Access** · Authenticated CEO or STAFF.
-
-**Query** · `q` (interviewQuery).
-
-**Prisma delegates directly referenced** · `application`.
-
-**Success envelope** · `200 {data}`.
-
-Handler in `api/src/routes/intake.ts`, line 428.
 
 ## POST `/api/intake/applications/:id/interviews`
 

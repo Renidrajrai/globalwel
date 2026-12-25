@@ -18,6 +18,14 @@ filesRouter.post('/', requireRole('CEO', 'STAFF'), h(async (req, res) => {
   if (!Buffer.isBuffer(body) || !body.length) throw new HttpError(400, 'Upload a file.');
   const originalFileName = path.basename(String(req.get('x-file-name') ?? 'upload')).slice(0, 255);
   const mimeType = String(req.get('content-type') ?? 'application/octet-stream').slice(0, 100);
+  const candidateId = req.query.profileFor === undefined ? null : idOf(String(req.query.profileFor));
+  if (candidateId !== null) {
+    const jpeg = mimeType === 'image/jpeg' && body.subarray(0, 3).equals(Buffer.from([255, 216, 255]));
+    const png = mimeType === 'image/png' && body.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+    if (!jpeg && !png) throw new HttpError(400, 'Choose a JPEG or PNG profile photo.');
+    if (!await prisma.candidate.findUnique({ where: { id: candidateId }, select: { id: true } }))
+      throw new HttpError(404, 'Applicant not found.');
+  }
   const storageKey = randomUUID();
   await mkdir(dir, { recursive: true });
   await writeFile(path.join(dir, storageKey), body);
@@ -29,20 +37,28 @@ filesRouter.post('/', requireRole('CEO', 'STAFF'), h(async (req, res) => {
     checksum: createHash('sha256').update(body).digest('hex'),
     uploadedById: req.auth!.user.id,
   } });
+  if (candidateId !== null) await prisma.$transaction(async tx => {
+    await tx.$queryRaw`SELECT id FROM candidate WHERE id = ${candidateId} FOR UPDATE`;
+    const where = { candidateId, documentType: 'PROFILE_PHOTO' };
+    const last = await tx.candidateDocument.aggregate({ where, _max: { versionNumber: true } });
+    await tx.candidateDocument.updateMany({ where: { ...where, isCurrent: true }, data: { isCurrent: false } });
+    await tx.candidateDocument.create({ data: {
+      ...where, storedFileId: file.id, isCurrent: true, versionNumber: (last._max.versionNumber ?? 0) + 1,
+    } });
+  });
   res.status(201).json({ data: serialize({ id: file.id, originalFileName: file.originalFileName, mimeType: file.mimeType, fileSize: file.fileSize }) });
 }));
 
 async function linked(fileId: number, role: string) {
   if (role === 'CEO') return true;
-  const [passport, candidateDocument, applicationDocument, payment, expense, refund] = await Promise.all([
+  const [passport, candidateDocument, applicationDocument, payment] = await Promise.all([
     prisma.candidatePassport.findFirst({ where: { storedFileId: fileId }, select: { id: true } }),
     prisma.candidateDocument.findFirst({ where: { storedFileId: fileId }, select: { id: true } }),
     prisma.applicationDocument.findFirst({ where: { storedFileId: fileId }, select: { id: true } }),
     prisma.candidatePayment.findFirst({ where: { receiptFileId: fileId }, select: { id: true } }),
-    role === 'CEO' ? prisma.companyExpense.findFirst({ where: { receiptFileId: fileId }, select: { id: true } }) : Promise.resolve(null),
-    prisma.refundPayment.findFirst({ where: { receiptFileId: fileId }, select: { id: true } }),
   ]);
-  return Boolean(passport || candidateDocument || applicationDocument || payment || expense || refund);
+  // Expense and refund receipts stay CEO-only, like the records they belong to.
+  return Boolean(passport || candidateDocument || applicationDocument || payment);
 }
 
 filesRouter.get('/:id', h(async (req, res) => {

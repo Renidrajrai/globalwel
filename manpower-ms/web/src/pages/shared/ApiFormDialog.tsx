@@ -1,3 +1,4 @@
+import { DateInput } from '../../components/DateInput';
 import { CurrencySelect } from '../../components/CurrencySelect';
 import { NepalDateTime } from '../../components/NepalDateTime';
 import { useEffect, useState, type FormEvent, type JSX } from 'react';
@@ -69,15 +70,15 @@ function FormField({ field, value, onChange }: { field: FormFieldDef; value: str
   return (
     <label className="title-4 flex flex-col gap-1" htmlFor={'af-' + field.name}>
       {field.label}
-      <input
+      {field.type === 'date' ? <DateInput id={'af-' + field.name} required={field.required} value={String(value)} onChange={(e) => onChange(e.target.value)} className={controlClass} /> : <input
         id={'af-' + field.name}
-        type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : field.type === 'password' ? 'password' : 'text'}
+        type={field.type === 'number' ? 'number' : field.type === 'password' ? 'password' : 'text'}
         required={field.required}
         placeholder={field.placeholder}
         value={String(value)}
         onChange={(e) => onChange(e.target.value)}
         className={controlClass}
-      />
+      />}
     </label>
   );
 }

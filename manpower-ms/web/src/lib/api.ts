@@ -41,17 +41,19 @@ export async function api<T>(path: string, opts: { method?: string; body?: unkno
   return (await res.json().catch(() => null)) as T;
 }
 
-export async function uploadFile(file: File): Promise<{ id: number; originalFileName: string; mimeType: string; fileSize: string }> {
+export async function uploadFile(file: File, profileFor?: number): Promise<{ id: number; originalFileName: string; mimeType: string; fileSize: string }> {
   const headers: Record<string, string> = { 'content-type': file.type || 'application/octet-stream', 'x-file-name': encodeURIComponent(file.name) };
   if (csrf) headers['x-csrf-token'] = csrf;
-  const res = await fetch('/api/files', { method: 'POST', credentials: 'include', headers, body: file });
+  const res = await fetch(profileFor ? '/api/files?profileFor=' + profileFor : '/api/files', { method: 'POST', credentials: 'include', headers, body: file });
   if (!res.ok) throw await errorFrom(res);
   const payload = (await res.json()) as { data: { id: number; originalFileName: string; mimeType: string; fileSize: string } };
   return payload.data;
 }
 
-export async function downloadFile(id: string | number, fallbackName = 'download') {
-  const res = await fetch(`/api/files/${id}`, { credentials: 'include' });
+export const downloadFile = (id: string | number, fallbackName = 'download') => downloadPath(`/files/${id}`, fallbackName);
+
+export async function downloadPath(path: string, fallbackName: string) {
+  const res = await fetch(`/api${path}`, { credentials: 'include' });
   if (!res.ok) throw await errorFrom(res);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);

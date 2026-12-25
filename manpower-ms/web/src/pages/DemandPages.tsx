@@ -1,3 +1,4 @@
+import { DateInput } from '../components/DateInput';
 import { CurrencySelect } from '../components/CurrencySelect';
 import { FormBackdrop } from '../components/FormBackdrop';
 
@@ -9,6 +10,8 @@ import { ListPage } from '../components/engines';
 import {
   EmptyState,
   ErrorState,
+  FormDialog,
+  type FormDef,
   Money,
   PageHeader,
   SkeletonRows,
@@ -16,7 +19,9 @@ import {
 } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { dateInputValue, displayDate } from '../lib/dates';
-import { useJson, useOne } from '../lib/useApi';
+import { useJson } from '../lib/useApi';
+import { linkFields, linkInitial } from './BusinessPages';
+import { DataTable, Dialog, TabPanel, Tabs } from './shared/pageLayout';
 import { PriceVersionModal } from './PriceVersionModal';
 
 type Options = {
@@ -94,6 +99,7 @@ function DemandCreate({
   const [linkId, setLinkId] = useState('');
   const [receivedAt, setReceivedAt] = useState(today());
   const [expiresAt, setExpiresAt] = useState('');
+  const [reference, setReference] = useState('');
   const [notes, setNotes] = useState('');
   const [postings, setPostings] = useState<DraftPosting[]>([emptyPosting()]);
   const [error, setError] = useState('');
@@ -104,8 +110,17 @@ function DemandCreate({
   const [addedTitles,setAddedTitles] = useState<{id:number;name:string}[]>([]);
   async function addTitle(){
     if(!newTitle?.trim() || busy)return;
+    const name = newTitle.trim().replace(/\s+/g, ' ');
+    const existing = [...(options.data?.jobTitles ?? []), ...addedTitles]
+      .find(title => title.name.trim().toLowerCase() === name.toLowerCase());
+    if (existing) {
+      setPosting({ jobTitleId: String(existing.id) });
+      setNewTitle(null);
+      setError('');
+      return;
+    }
     setBusy(true);setError('');
-    try{const {data}=await api<{data:{id:number;name:string}}>('/resource/job-titles',{method:'POST',body:{name:newTitle.trim()}});setAddedTitles(list=>[...list,data]);setPosting({jobTitleId:String(data.id)});setNewTitle(null);}catch(err){setError(err instanceof Error?err.message:'Could not add this title. Try again.');}finally{setBusy(false)}
+    try{const {data}=await api<{data:{id:number;name:string}}>('/resource/job-titles',{method:'POST',body:{name}});setAddedTitles(list=>[...list,data]);setPosting({jobTitleId:String(data.id)});setNewTitle(null);}catch(err){setError(err instanceof Error?err.message:'Could not add this title. Try again.');}finally{setBusy(false)}
   }
   const posting = postings[0] ?? emptyPosting();
 
@@ -151,9 +166,9 @@ function DemandCreate({
   );
 
   const steps = [
-    { number: 1, label: 'Company & Agency' },
+    { number: 1, label: 'Employer relationship' },
     { number: 2, label: 'Job details' },
-    { number: 3, label: 'Price' },
+    { number: 3, label: 'Recruitment price' },
   ] as const;
 
   function nextStep() {
@@ -223,6 +238,7 @@ function DemandCreate({
         method: 'POST',
         body: {
           linkId: Number(linkId),
+          demandReference: reference.trim() || undefined,
           receivedAt,
           expiresAt: expiresAt || null,
           status: 'ACTIVE',
@@ -321,22 +337,7 @@ function DemandCreate({
                         : 'border-line bg-bg text-muted'
                   }`}
                 >
-                  <span className="flex items-center gap-2">
-                    <span
-                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                        active
-                          ? 'bg-white/20 text-white'
-                          : completed
-                            ? 'bg-primary text-white'
-                            : 'bg-surface text-muted'
-                      }`}
-                    >
-                      {completed ? '✓' : item.number}
-                    </span>
-                    <span className="truncate text-xs font-semibold sm:text-sm">
-                      {item.label}
-                    </span>
-                  </span>
+                  <span className="text-sm font-semibold">{completed && '✓ '}{item.label}</span>
                 </button>
               );
             })}
@@ -356,7 +357,7 @@ function DemandCreate({
                 <div className="space-y-5">
                   <div>
                     <h3 className="text-lg font-semibold text-fg">
-                      Which agency and company is this job order for?
+                      Employer relationship
                     </h3>
                     <p className="mt-1 text-sm text-muted">
                       {!options.data?.links.length && <Link className="underline" to="/agencies">Add an agency and company</Link>} A job order must be
@@ -395,17 +396,19 @@ function DemandCreate({
 
                   <section className="rounded-xl border border-line bg-surface p-4 sm:p-5">
                     <h4 className="text-sm font-semibold text-fg">
-                      Demand dates
+                      Demand details
                     </h4>
                     <p className="mt-1 text-sm text-muted">
-                      Record when the job requirement was received.
+                      Leave the reference blank to generate it automatically.
                     </p>
+                    <label className="mt-3 block text-sm font-medium">Demand reference (optional)
+                      <input className={fieldClass} value={reference} minLength={3} maxLength={50} onChange={e => setReference(e.target.value)} />
+                    </label>
 
                     <div className="mt-4 grid gap-4 sm:grid-cols-2">
                       <label className="block text-sm font-medium text-fg">
                         Received on
-                        <input
-                          type="date"
+                        <DateInput
                           required
                           className={fieldClass}
                           value={receivedAt}
@@ -421,8 +424,7 @@ function DemandCreate({
                         <span className="ml-1 text-xs font-normal text-muted">
                           Optional
                         </span>
-                        <input
-                          type="date"
+                        <DateInput
                           className={fieldClass}
                           value={expiresAt}
                           min={receivedAt || undefined}
@@ -433,6 +435,9 @@ function DemandCreate({
                         />
                       </label>
                     </div>
+                    <label className="mt-4 block text-sm font-medium">Demand notes (optional)
+                      <textarea rows={3} className={fieldClass} value={notes} onChange={e => setNotes(e.target.value)} />
+                    </label>
                   </section>
                 </div>
               )}
@@ -442,10 +447,10 @@ function DemandCreate({
                 <div className="space-y-5">
                   <div>
                     <h3 className="text-lg font-semibold text-fg">
-                      What job is the agency offering?
+                      Job details
                     </h3>
                     <p className="mt-1 text-sm text-muted">
-                      Enter the position, number of vacancies and salary.
+                      Enter the salary the employer will pay the worker.
                     </p>
                   </div>
 
@@ -468,7 +473,7 @@ function DemandCreate({
                           ))}
                         </select>
                       </label>
-                      <div>{newTitle===null ? <Button type="button" variant="ghost" onClick={()=>setNewTitle("")}>+ Add new job title</Button> : <><label>New job title<input className={fieldClass} value={newTitle} onChange={e=>setNewTitle(e.target.value)} /></label><Button type="button" disabled={busy || !newTitle.trim()} onClick={addTitle}>Save title</Button></>}</div>
+                      <div>{newTitle===null ? <Button type="button" variant="ghost" onClick={()=>setNewTitle("")}>+ Add new job title</Button> : <><label>New job title<input className={fieldClass} value={newTitle} onChange={e=>setNewTitle(e.target.value)} /></label><Button type="button" disabled={busy || !newTitle.trim()} onClick={addTitle}>Save and select title</Button><Button type="button" variant="ghost" onClick={() => setNewTitle(null)}>Cancel</Button></>}</div>
 
                       <label className="block text-sm font-semibold text-fg">
                         Destination country
@@ -509,7 +514,7 @@ function DemandCreate({
 
                       <div className="grid grid-cols-[1fr_100px] gap-3">
                         <label className="block text-sm font-semibold text-fg">
-                          Salary offered
+                          Salary offered to the worker
                           <input
                             type="number"
                             min="0"
@@ -523,7 +528,7 @@ function DemandCreate({
                         </label>
 
                         <label className="block text-sm font-semibold text-fg">
-                          Currency
+                          Salary currency
                           <CurrencySelect
                             className={fieldClass}
                             value={posting.salaryCurrency}
@@ -567,11 +572,10 @@ function DemandCreate({
                 <div className="space-y-5">
                   <div>
                     <h3 className="text-lg font-semibold text-fg">
-                      Set the total price
+                      Recruitment price
                     </h3>
                     <p className="mt-1 text-sm text-muted">
-                      Record the price applicable to this job and when it
-                      becomes effective.
+                      Finance records this fee when the applicant selects the job.
                     </p>
                   </div>
 
@@ -586,7 +590,7 @@ function DemandCreate({
 
                     <div className="mt-4 grid gap-4 sm:grid-cols-2">
                       <label className="block text-sm font-semibold text-fg">
-                        Total price
+                        Recruitment fee
                         <input
                           type="number"
                           min="0"
@@ -600,7 +604,7 @@ function DemandCreate({
                       </label>
 
                       <label className="block text-sm font-semibold text-fg">
-                        Currency
+                        Recruitment price currency
                         <CurrencySelect
                           className={fieldClass}
                           value={posting.currency}
@@ -614,8 +618,7 @@ function DemandCreate({
 
                       <label className="block text-sm font-semibold text-fg">
                         Price valid from
-                        <input
-                          type="date"
+                        <DateInput
                           className={fieldClass}
                           value={posting.effectiveFrom}
                           onChange={(e) =>
@@ -629,8 +632,7 @@ function DemandCreate({
                         <span className="ml-1 text-xs font-normal text-muted">
                           Optional
                         </span>
-                        <input
-                          type="date"
+                        <DateInput
                           min={posting.effectiveFrom || undefined}
                           className={fieldClass}
                           value={posting.effectiveTo}
@@ -708,21 +710,7 @@ function DemandCreate({
                     </dl>
                   </section>
 
-                  <section className="rounded-xl border border-line bg-surface p-4 sm:p-5">
-                    <label className="block text-sm font-semibold text-fg">
-                      Demand notes
-                      <span className="ml-1 text-xs font-normal text-muted">
-                        Optional
-                      </span>
-                      <textarea
-                        rows={3}
-                        className={fieldClass}
-                        value={notes}
-                        onChange={(e) => setNotes(e.target.value)}
-                        placeholder="Additional information about this job order..."
-                      />
-                    </label>
-                  </section>
+
                 </div>
               )}
             </>
@@ -800,6 +788,42 @@ function DemandCreate({
 /*                              DEMANDS LIST                                  */
 /* -------------------------------------------------------------------------- */
 
+const orderForm = (row: { id: string }): FormDef => ({
+  title: 'Edit job order',
+  path: `/resource/demands/${row.id}`,
+  method: 'PATCH' as const,
+  fields: [
+    {
+      name: 'receivedAt',
+      label: 'Received on',
+      type: 'date',
+      required: true,
+    },
+    {
+      name: 'expiresAt',
+      label: 'Expires on',
+      type: 'date',
+    },
+    {
+      name: 'status',
+      label: 'Status',
+      type: 'select',
+      options: statusOptions,
+    },
+    {
+      name: 'notes',
+      label: 'Notes',
+      type: 'textarea',
+    },
+  ],
+});
+
+const orderInitial = (row: any) => ({
+  ...row,
+  receivedAt: dateInputValue(row.receivedAt, true),
+  expiresAt: dateInputValue(row.expiresAt, true),
+});
+
 export function DemandsPage(): JSX.Element {
   const { can } = useAuth();
 
@@ -820,7 +844,7 @@ export function DemandsPage(): JSX.Element {
         title="Job orders"
         hint="Manage overseas job requirements, vacancies and prices."
         actions={
-          <><Link to="/agencies?manageCountries=1" className="text-primary underline">Manage Countries</Link><Link to="/job-titles" className="text-primary underline">Job titles</Link><Button onClick={() => setOpen(true)}>
+          <><Link to="/agencies?manageCountries=1" className="text-primary underline">Manage Countries</Link><Button onClick={() => setOpen(true)}>
             + New job order
           </Button></>
         }
@@ -896,57 +920,39 @@ export function DemandsPage(): JSX.Element {
               cell: (row: any) => <StatusBadge value={row.status} />,
             },
           ],
-          rowTo: (row: any) => `/job orders/${row.id}`,
+          rowTo: (row: any) => `/demands/${row.id}`,
           rowActions: [
             {
               label: 'Edit job order',
               perm: ['CEO', 'STAFF'],
-              form: (row: any) => ({
-                title: 'Edit job order',
-                path: `/resource/demands/${row.id}`,
-                method: 'PATCH' as const,
-                fields: [
-                  {
-                    name: 'receivedAt',
-                    label: 'Received on',
-                    type: 'date',
-                    required: true,
-                  },
-                  {
-                    name: 'expiresAt',
-                    label: 'Expires on',
-                    type: 'date',
-                  },
-                  {
-                    name: 'status',
-                    label: 'Status',
-                    type: 'select',
-                    options: statusOptions,
-                  },
-                  {
-                    name: 'notes',
-                    label: 'Notes',
-                    type: 'textarea',
-                  },
-                ],
-              }),
-              initial: (row: any) => ({
-                ...row,
-                receivedAt: dateInputValue(row.receivedAt, true),
-                expiresAt: dateInputValue(row.expiresAt, true),
-              }),
+              form: orderForm,
+              initial: orderInitial,
             },
+            // Status changes go through the lifecycle route; the generic update ignores status.
             {
-              label: (row: any) =>
-                row.status === 'ACTIVE'
-                  ? 'Deactivate demand'
-                  : 'Activate demand',
+              label: (row: any) => row.status === 'ACTIVE' ? 'Deactivate job order' : 'Activate job order',
               perm: ['CEO', 'STAFF'],
               method: 'PATCH',
-              path: (row: any) => `/resource/job orders/${row.id}`,
-              body: (row: any) => ({
-                status: row.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE',
-              }),
+              path: (row: any) => `/resource/demands/${row.id}/lifecycle`,
+              body: (row: any) => ({ action: row.status === 'ACTIVE' ? 'DEACTIVATE' : 'ACTIVATE' }),
+              when: (row: any) => row.status !== 'CLOSED',
+            },
+            {
+              label: 'Close job order',
+              perm: ['CEO', 'STAFF'],
+              method: 'PATCH',
+              path: (row: any) => `/resource/demands/${row.id}/lifecycle`,
+              body: () => ({ action: 'CLOSE' }),
+              when: (row: any) => row.status !== 'CLOSED',
+              confirmTitle: 'Close this job order? It stops taking new applicants. You can restore it later.',
+            },
+            {
+              label: 'Restore job order',
+              perm: ['CEO', 'STAFF'],
+              method: 'PATCH',
+              path: (row: any) => `/resource/demands/${row.id}/lifecycle`,
+              body: () => ({ action: 'RESTORE' }),
+              when: (row: any) => row.status === 'CLOSED',
             },
           ],
           empty: {
@@ -975,518 +981,252 @@ export function DemandsPage(): JSX.Element {
 /*                          DEMAND DETAIL COMPONENTS                          */
 /* -------------------------------------------------------------------------- */
 
-function SummaryMetric({
-  label,
-  value,
-}: {
-  label: string;
-  value: ReactNode;
-}): JSX.Element {
-  return (
-    <div className="min-w-0 rounded-xl bg-bg px-4 py-3">
-      <dt className="text-xs font-semibold uppercase tracking-wide text-muted">
-        {label}
-      </dt>
-      <dd className="mt-2 text-xl font-semibold tabular-nums text-fg">
-        {value}
-      </dd>
-    </div>
-  );
+type Price = {
+  id: string;
+  currency: string;
+  standardAmount: string;
+  effectiveFrom: string;
+  effectiveTo: string | null;
+  notes: string | null;
+  components: { id: string; name: string; amount: string }[];
+};
+
+type Posting = {
+  id: string;
+  jobTitle: { name: string };
+  destinationCountry: { name: string } | null;
+  vacancies: number;
+  salaryAmount: string | null;
+  salaryCurrency: string | null;
+  requirements: string | null;
+  priceVersions: Price[];
+};
+
+type OrderDetail = {
+  id: string;
+  demandReference: string;
+  status: string;
+  receivedAt: string;
+  expiresAt: string | null;
+  notes: string | null;
+  link: { id: string; company: { name: string }; agency: { name: string } };
+  jobPostings: Posting[];
+};
+
+const columns = 'grid gap-4 min-[561px]:grid-cols-2 min-[821px]:grid-cols-3';
+const panel = 'rounded-xl border border-line bg-surface p-4 sm:p-6';
+const heading = 'flex flex-wrap items-center justify-between gap-3';
+const hint = 'mt-1 text-sm text-muted';
+const eyebrow = 'text-xs font-semibold uppercase tracking-wider text-primary';
+
+function DetailField({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="min-w-0">
+    <dt className="text-sm text-muted">{label}</dt>
+    <dd className="mt-1 font-semibold">{children}</dd>
+  </div>;
 }
 
-function OverviewRow({
-  label,
-  children,
-}: {
-  label: string;
-  children: ReactNode;
-}): JSX.Element {
-  return (
-    <div className="grid gap-1 py-3 sm:grid-cols-[minmax(9rem,0.8fr)_minmax(0,1.4fr)] sm:gap-4">
-      <dt className="text-sm font-medium text-muted">{label}</dt>
-      <dd className="min-w-0 text-sm font-semibold text-fg">
-        {children}
-      </dd>
-    </div>
-  );
+function SummaryMetric({ label, value, description }: {
+  label: string; value: ReactNode; description: string;
+}) {
+  return <div className={panel}>
+    <dt className="text-sm font-medium text-muted">{label}</dt>
+    <dd className="mt-2 text-xl font-semibold tabular-nums">{value}</dd>
+    <dd className={hint}>{description}</dd>
+  </div>;
 }
 
-/* -------------------------------------------------------------------------- */
-/*                              DEMAND DETAILS                                */
-/* -------------------------------------------------------------------------- */
+function PostingFields({ posting }: { posting: Posting }) {
+  return <>
+    <dl className={columns}>
+      <DetailField label="Vacancies">{posting.vacancies}</DetailField>
+      <DetailField label="Destination">{posting.destinationCountry?.name || 'Not specified'}</DetailField>
+      <DetailField label="Salary">
+        {posting.salaryAmount == null ? 'Not recorded' :
+          <Money amount={posting.salaryAmount} currency={posting.salaryCurrency ?? ''} />}
+      </DetailField>
+    </dl>
+    <div>
+      <h4 className="font-semibold">Requirements</h4>
+      <p className="mt-1 whitespace-pre-wrap text-sm">{posting.requirements || 'No requirements recorded for this position.'}</p>
+    </div>
+  </>;
+}
+
+function PriceHistory({ versions, current }: { versions: Price[]; current: Price | null }) {
+  const [expanded, setExpanded] = useState(false);
+  return <div>
+    <div className={heading}>
+      <h4 className="font-semibold">Price history{expanded && ` (${versions.length})`}</h4>
+      {versions.length > 0 && (
+        <button type="button" className="text-sm font-semibold text-primary hover:underline"
+          aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? 'Show less' : 'Show all versions'}
+        </button>
+      )}
+    </div>
+    <div className="mt-3">
+      {!versions.length ? <p className={hint}>No price versions have been recorded for this posting.</p> :
+        <DataTable headers={['Standard amount', 'Effective from', 'Effective to', 'Details']}>
+          {(expanded ? versions : versions.slice(0, 3)).map(price => (
+            <tr key={price.id}>
+              <td><Money currency={price.currency} amount={price.standardAmount} />
+                {price === current && <span className="ml-2 text-xs font-semibold text-primary">Current</span>}
+              </td>
+              <td>{displayDate(price.effectiveFrom, true)}</td>
+              <td>{price.effectiveTo ? displayDate(price.effectiveTo, true) : 'Open-ended'}</td>
+              <td>
+                {price.notes}
+                {price.components.length ? (
+                  <details open={expanded}>
+                    <summary className="cursor-pointer text-primary">Components</summary>
+                    {price.components.map(part => (
+                      <div key={part.id}>{part.name} · <Money currency={price.currency} amount={part.amount} /></div>
+                    ))}
+                    <strong>Total <Money currency={price.currency} amount={price.components.reduce((sum, part) => sum + Number(part.amount), 0)} /></strong>
+                  </details>
+                ) : expanded ? 'No components recorded.' : !price.notes && '—'}
+              </td>
+            </tr>
+          ))}
+        </DataTable>}
+    </div>
+  </div>;
+}
 
 export function DemandDetailPage(): JSX.Element {
   const { can } = useAuth();
   const { id = '' } = useParams();
-
-  const { data, loading, error, reload } = useOne<any>('demands', id);
-  const link = useOne<any>('links', data?.agencyCompanyLinkId);
-  const postings = useJson<any[]>(
-    id ? `/catalogue/demands/${id}/postings` : ''
+  const canManage = can('CEO', 'STAFF');
+  const { data, loading, error, reload } = useJson<OrderDetail>(
+    canManage && id ? `/catalogue/demands/${id}` : ''
   );
-
-  const [tab, setTab] = useState<'overview' | 'postings'>('overview');
+  const [editing, setEditing] = useState<'order' | 'link' | null>(null);
+  const [viewing, setViewing] = useState<Posting | null>(null);
   const [priceTarget, setPriceTarget] = useState<string | null>(null);
 
-  const canManage = can('CEO', 'STAFF');
+  if (!canManage) return <EmptyState title="You do not have access to this page." />;
+  if (loading || (!data && !error && id)) return <SkeletonRows rows={7} />;
+  if (error || !data) return <ErrorState message={error || 'Job order not found.'} />;
 
-  if (!canManage) {
-    return <EmptyState title="You do not have access to this page." />;
-  }
-
-  if (loading || postings.loading) {
-    return (
-      <div className="py-5">
-        <SkeletonRows rows={7} />
-      </div>
-    );
-  }
-
-  if (error || !data) {
-    return <ErrorState message={error || 'Demand not found.'} />;
-  }
-
-  function reloadAll() {
-    reload();
-    link.reload();
-    postings.reload();
-  }
-
-  const rows = postings.data ?? [];
+  const { link, jobPostings: rows } = data;
+  const company = link.company.name;
+  const agency = link.agency.name;
   const todayKey = today();
-
-  const currentVersion = (versions: any[]) =>
-    versions.find(
-      (price: any) =>
-        price.effectiveFrom?.slice(0, 10) <= todayKey &&
-        (!price.effectiveTo || price.effectiveTo.slice(0, 10) >= todayKey)
-    ) ??
-    versions[0] ??
-    null;
-
-  const totals = rows.reduce<Record<string, number>>((acc, posting) => {
-    const price = currentVersion(posting.priceVersions ?? []);
-
-    if (price) {
-      const currency = price.currency || 'NPR';
-      acc[currency] = (acc[currency] ?? 0) + Number(price.standardAmount);
-    }
-
-    return acc;
-  }, {});
-
-  const totalVacancies = rows.reduce(
-    (sum, posting) => sum + Number(posting.vacancies || 0),
-    0
-  );
-
-  const standardTotals = Object.entries(totals).map(
-    ([currency, amount]) => (
-      <Money key={currency} currency={currency} amount={amount} />
-    )
-  );
+  const currentVersion = (versions: Price[]) =>
+    versions.find(price =>
+      price.effectiveFrom.slice(0, 10) <= todayKey &&
+      (!price.effectiveTo || price.effectiveTo.slice(0, 10) >= todayKey)
+    ) ?? versions[0] ?? null;
 
   return (
-    <div className="space-y-5">
-      {/* Breadcrumb */}
-      <Link
-        className="inline-flex items-center gap-2 rounded-lg text-sm font-medium text-muted transition hover:text-primary"
-        to="/demands"
-      >
-        ← Back to demands
-      </Link>
-
-      {/* Page heading */}
-      <PageHeader
-        title={data.demandReference || `Demand #${id}`}
-        hint={`${link.data?.company?.name || 'Company not set'} · ${
-          link.data?.agency?.name || 'Agency not set'
-        }`}
-        actions={<StatusBadge value={data.status} />}
-      />
-
-      {data.externalReference && (
-        <div className="rounded-lg border border-line bg-surface px-4 py-3 text-sm">
-          <span className="text-muted">External reference: </span>
-          <span className="font-semibold text-fg">
-            {data.externalReference}
-          </span>
-        </div>
-      )}
-
-      {/* Key information */}
-      <dl className="grid gap-3 rounded-2xl border border-line bg-surface p-3 sm:grid-cols-3 sm:p-4">
-        <SummaryMetric label="Jobs" value={rows.length} />
-        <SummaryMetric label="Total vacancies" value={totalVacancies} />
-        <SummaryMetric
-          label="Total price total"
-          value={
-            standardTotals.length ? (
-              <div className="flex flex-col gap-1 text-base">
-                {standardTotals}
-              </div>
-            ) : (
-              '—'
-            )
-          }
-        />
+    <div className="space-y-5 rounded-xl bg-bg p-3 text-fg [overflow-wrap:anywhere] sm:p-5">
+      <nav aria-label="Breadcrumb" className="flex gap-2 text-sm text-muted">
+        <Link className="font-medium text-primary hover:underline" to="/demands">← Job orders</Link>
+        <span>/</span> Job order details
+      </nav>
+      <div>
+        <p className={eyebrow}>Job order · {data.demandReference || id}</p>
+        <PageHeader title="Job order details" hint={`${company} · ${agency}`}
+          actions={<Button onClick={() => setEditing('order')}>Edit job order</Button>} />
+      </div>
+      <dl className={columns}>
+        <SummaryMetric label="Job postings" value={rows.length} description="Position listed in this order" />
+        <SummaryMetric label="Total vacancies" value={rows.reduce((sum, row) => sum + Number(row.vacancies), 0)} description="Across the job postings" />
+        <SummaryMetric label="Price overview" value="See posting prices" description="Current amount and price history below" />
       </dl>
-
-      {/* Main tabs */}
-      <section className="overflow-hidden rounded-2xl border border-line bg-surface">
-        <div className="border-b border-line px-4 pt-4 sm:px-5">
-          <div>
-            <h2 className="text-base font-semibold text-fg">
-              Demand information
-            </h2>
-            <p className="mt-1 text-sm text-muted">
-              View the demand summary, job details and pricing history.
-            </p>
-          </div>
-
-          <div
-            role="tablist"
-            aria-label="Job order details"
-            className="mt-4 flex flex-wrap gap-2"
-          >
-            <Button
-              size="sm"
-              role="tab"
-              aria-selected={tab === 'overview'}
-              variant={tab === 'overview' ? 'primary' : 'secondary'}
-              onClick={() => setTab('overview')}
-            >
-              Overview
-            </Button>
-
-            <Button
-              size="sm"
-              role="tab"
-              aria-selected={tab === 'postings'}
-              variant={tab === 'postings' ? 'primary' : 'secondary'}
-              onClick={() => setTab('postings')}
-            >
-              Postings & prices
-            </Button>
-          </div>
-        </div>
-
-        {/* Overview tab */}
-        {tab === 'overview' && (
-          <div className="grid gap-4 p-4 sm:p-5 md:grid-cols-2">
-            <section className="rounded-xl border border-line bg-bg p-4 sm:p-5">
-              <h3 className="text-base font-semibold text-fg">
-                Company and agency
-              </h3>
-              <p className="mt-1 text-sm text-muted">
-                The relationship this demand belongs to.
-              </p>
-
-              <dl className="mt-3 divide-y divide-line">
-                <OverviewRow label="Company">
-                  {link.data?.company?.name || '—'}
-                </OverviewRow>
-                <OverviewRow label="Foreign agency">
-                  {link.data?.agency?.name || '—'}
-                </OverviewRow>
-              </dl>
-            </section>
-
-            <section className="rounded-xl border border-line bg-bg p-4 sm:p-5">
-              <h3 className="text-base font-semibold text-fg">
-                Dates and status
-              </h3>
-              <p className="mt-1 text-sm text-muted">
-                Important dates for this job requirement.
-              </p>
-
-              <dl className="mt-3 divide-y divide-line">
-                <OverviewRow label="Received date">
-                  {displayDate(data.receivedAt, true)}
-                </OverviewRow>
-                <OverviewRow label="Expiry date">
-                  {data.expiresAt
-                    ? displayDate(data.expiresAt, true)
-                    : 'No expiry'}
-                </OverviewRow>
-                <OverviewRow label="Current status">
-                  <StatusBadge value={data.status} />
-                </OverviewRow>
-              </dl>
-            </section>
-
-            <section className="rounded-xl border border-line bg-bg p-4 sm:p-5 md:col-span-2">
-              <h3 className="text-base font-semibold text-fg">
-                Demand notes
-              </h3>
-              <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-fg">
-                {data.notes || 'No notes have been recorded for this demand.'}
-              </p>
-            </section>
-          </div>
-        )}
-
-        {/* Postings and prices tab */}
-        {tab === 'postings' && (
-          <div className="space-y-4 p-4 sm:p-5">
-            {rows.map((posting) => {
-              const versions = posting.priceVersions ?? [];
-              const current = currentVersion(versions);
-
-              return (
-                <article
-                  key={posting.id}
-                  className="rounded-xl border border-line bg-bg p-4 sm:p-5"
-                >
-                  {/* Job summary */}
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-muted">
-                        Job posting
-                      </p>
-
-                      <h3 className="mt-1 text-lg font-semibold text-fg">
-                        {posting.jobTitle?.name || 'Job posting'}
-                      </h3>
-
-                      <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm">
-                        <span className="text-muted">
-                          Vacancies:{' '}
-                          <strong className="font-semibold text-fg">
-                            {posting.vacancies}
-                          </strong>
-                        </span>
-
-                        <span className="text-muted">
-                          Destination:{' '}
-                          <strong className="font-semibold text-fg">
-                            {posting.destinationCountry?.name ||
-                              'Not specified'}
-                          </strong>
-                        </span>
-                      </div>
-
-                      {posting.salaryAmount != null && (
-                        <p className="mt-2 text-sm text-muted">
-                          Salary offered:{' '}
-                          <span className="font-semibold text-fg">
-                            <Money
-                              currency={posting.salaryCurrency}
-                              amount={posting.salaryAmount}
-                            />
-                          </span>
-                        </p>
-                      )}
+      <Tabs tabs={[{ key: 'overview', label: 'Overview' }]} value="overview" onChange={() => {}} />
+      <TabPanel label="Overview">
+        <section className={panel}>
+          <h2 className="text-lg font-semibold">Job posting</h2>
+          <p className={hint}>The position requested under this job order.</p>
+          {!rows.length && <EmptyState title="No job postings recorded." />}
+          {rows.map((posting, index) => {
+            const current = currentVersion(posting.priceVersions);
+            return (
+              <article key={posting.id} className="mt-5 space-y-5 border-t border-line pt-5">
+                <div className={heading}>
+                  <div>
+                    <p className={eyebrow}>Position {index + 1}</p>
+                    <h3 className="mt-1 text-xl font-semibold">{posting.jobTitle.name}</h3>
+                    <p className={hint}>Requested by {company} · through {agency}</p>
+                  </div>
+                  <Button variant="secondary" onClick={() => setViewing(posting)}>View posting</Button>
+                </div>
+                <PostingFields posting={posting} />
+                <div className="border-t border-line pt-5">
+                  <div className={heading}>
+                    <div>
+                      <h4 className="font-semibold">Price for this posting</h4>
+                      <p className={hint}>Amounts and dates are specific to this job posting.</p>
                     </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
-                      {current && (
-                        <div className="sm:text-right">
-                          <p className="text-xs font-medium text-muted">
-                            Current total price
-                          </p>
-                          <p className="mt-1 text-xl font-semibold tabular-nums text-fg">
-                            <Money
-                              currency={current.currency}
-                              amount={current.standardAmount}
-                            />
-                          </p>
-                        </div>
-                      )}
-
-                      {canManage && (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => setPriceTarget(String(posting.id))}
-                        >
-                          + Price version
-                        </Button>
-                      )}
+                    <Button onClick={() => setPriceTarget(String(posting.id))}>Manage price</Button>
+                  </div>
+                  <div className="mt-4 grid gap-4 min-[561px]:grid-cols-2">
+                    <div className="rounded-xl border border-line p-4">
+                      <p className="text-sm text-muted">Current standard amount</p>
+                      <p className="mt-2 text-xl font-semibold">
+                        {current ? <Money amount={current.standardAmount} currency={current.currency} /> : 'Not set'}
+                      </p>
+                      <p className={hint}>{current ? `Effective from ${displayDate(current.effectiveFrom, true)}` : 'No active price available'}</p>
+                    </div>
+                    <div className="rounded-xl bg-[var(--soft-matcha)] p-4 text-primary">
+                      <p className="text-sm">Price status</p>
+                      <p className="mt-2 text-lg font-semibold">{current ? 'Price recorded' : 'Needs a price'}</p>
+                      <p className="mt-1 text-sm">{current
+                        ? current.effectiveTo ? `Effective until ${displayDate(current.effectiveTo, true)}` : 'No end date'
+                        : 'Add a price to make this posting ready for use.'}</p>
                     </div>
                   </div>
-
-                  {/* Requirements */}
-                  <section className="mt-5 border-t border-line pt-4">
-                    <h4 className="text-sm font-semibold text-fg">
-                      Job requirements
-                    </h4>
-                    <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted">
-                      {posting.requirements || 'No requirements recorded.'}
-                    </p>
-                  </section>
-
-                  {/* Price versions */}
-                  <section className="mt-5 border-t border-line pt-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <h4 className="text-base font-semibold text-fg">
-                          Price history
-                        </h4>
-                        <p className="mt-1 text-sm text-muted">
-                          {versions.length} recorded price version
-                          {versions.length === 1 ? '' : 's'}
-                        </p>
-                      </div>
-                    </div>
-
-                    {versions.length === 0 ? (
-                      <p className="mt-3 rounded-lg bg-surface px-3 py-4 text-sm text-muted">
-                        No price versions recorded.
-                      </p>
-                    ) : (
-                      <div className="mt-3 space-y-3">
-                        {versions.map(
-                          (price: any, versionIndex: number) => {
-                            const components = Array.isArray(price.components)
-                              ? price.components
-                              : [];
-
-                            const isCurrent = current === price;
-
-                            return (
-                              <div
-                                key={price.id ?? versionIndex}
-                                className="rounded-xl border border-line bg-surface p-4"
-                              >
-                                <div className="flex flex-wrap items-start justify-between gap-3">
-                                  <div>
-                                    <div className="flex flex-wrap items-center gap-2">
-                                      <span className="text-lg font-semibold tabular-nums text-fg">
-                                        <Money
-                                          currency={price.currency}
-                                          amount={price.standardAmount}
-                                        />
-                                      </span>
-
-                                      {isCurrent && (
-                                        <span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">
-                                          Current
-                                        </span>
-                                      )}
-                                    </div>
-
-                                    <div className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
-                                      <p className="text-muted">
-                                        From:{' '}
-                                        <span className="font-medium text-fg">
-                                          {displayDate(
-                                            price.effectiveFrom,
-                                            true
-                                          )}
-                                        </span>
-                                      </p>
-
-                                      <p className="text-muted">
-                                        To:{' '}
-                                        <span className="font-medium text-fg">
-                                          {price.effectiveTo
-                                            ? displayDate(
-                                                price.effectiveTo,
-                                                true
-                                              )
-                                            : 'No end date'}
-                                        </span>
-                                      </p>
-                                    </div>
-                                  </div>
-                                </div>
-
-                                {price.notes && (
-                                  <p className="mt-3 whitespace-pre-wrap border-t border-line pt-3 text-sm leading-6 text-muted">
-                                    {price.notes}
-                                  </p>
-                                )}
-
-                                {components.length > 0 && (
-                                  <div className="mt-4 border-t border-line pt-3">
-                                    <h5 className="text-sm font-semibold text-fg">
-                                      Price components
-                                    </h5>
-
-                                    <dl className="mt-2 divide-y divide-line">
-                                      {components.map(
-                                        (
-                                          part: any,
-                                          componentIndex: number
-                                        ) => (
-                                          <div
-                                            key={
-                                              part.id ??
-                                              `${part.name}-${componentIndex}`
-                                            }
-                                            className="flex items-center justify-between gap-3 py-2 text-sm"
-                                          >
-                                            <dt className="min-w-0 text-fg">
-                                              {part.name}
-                                            </dt>
-                                            <dd className="shrink-0 font-medium tabular-nums text-fg">
-                                              <Money
-                                                currency={price.currency}
-                                                amount={part.amount}
-                                              />
-                                            </dd>
-                                          </div>
-                                        )
-                                      )}
-                                    </dl>
-
-                                    <div className="mt-3 flex items-center justify-between gap-3 border-t border-line pt-3 text-sm">
-                                      <span className="font-semibold text-fg">
-                                        Components total
-                                      </span>
-                                      <span className="font-semibold tabular-nums text-fg">
-                                        <Money
-                                          currency={price.currency}
-                                          amount={components.reduce(
-                                            (sum: number, part: any) =>
-                                              sum +
-                                              Number(part.amount || 0),
-                                            0
-                                          )}
-                                        />
-                                      </span>
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          }
-                        )}
-                      </div>
-                    )}
-                  </section>
-                </article>
-              );
-            })}
-
-            {rows.length === 0 && (
-              <EmptyState title="No jobs are recorded for this job order." />
-            )}
+                </div>
+                <PriceHistory versions={posting.priceVersions} current={current} />
+              </article>
+            );
+          })}
+        </section>
+        <section className={`mt-5 space-y-5 ${panel}`}>
+          <div className={heading}>
+            <div>
+              <h2 className="text-lg font-semibold">Company and agency relationship</h2>
+              <p className={hint}>The organizations connected to this job order.</p>
+            </div>
+            <Button variant="secondary" onClick={() => setEditing('link')}>Edit relationship</Button>
           </div>
-        )}
-      </section>
-
-      {postings.error && (
-        <p role="alert" className="text-sm text-danger">
-          {postings.error}
-        </p>
-      )}
-
-      {priceTarget && (
-        <PriceVersionModal
-          postingId={priceTarget}
-          onClose={(saved) => {
-            setPriceTarget(null);
-            if (saved) reloadAll();
+          <dl className={columns}>
+            <DetailField label="Company">{company}</DetailField>
+            <DetailField label="Foreign agency">{agency}</DetailField>
+            <DetailField label="Job order status"><StatusBadge value={data.status} /></DetailField>
+          </dl>
+          <div className="border-t border-line pt-4">
+            <h3 className="font-semibold">Demand notes</h3>
+            <p className="mt-1 whitespace-pre-wrap text-sm">{data.notes || 'No notes recorded.'}</p>
+          </div>
+        </section>
+      </TabPanel>
+      {editing && (
+        <FormDialog open
+          form={editing === 'order' ? orderForm(data) : {
+            title: 'Edit relationship', path: `/catalogue/links/${link.id}`, method: 'PATCH', fields: linkFields,
           }}
+          initial={editing === 'order' ? orderInitial(data) : linkInitial(link)}
+          onClose={() => setEditing(null)}
+          onSaved={() => { setEditing(null); reload(); }}
         />
+      )}
+      {viewing && (
+        <Dialog title={viewing.jobTitle.name} onClose={() => setViewing(null)}>
+          <div className="mt-4 max-h-[65vh] space-y-4 overflow-auto">
+            <p className={hint}>Requested by {company} · through {agency}</p>
+            <PostingFields posting={viewing} />
+          </div>
+        </Dialog>
+      )}
+      {priceTarget && (
+        <PriceVersionModal postingId={priceTarget} onClose={(saved) => {
+          setPriceTarget(null);
+          if (saved) reload();
+        }} />
       )}
     </div>
   );
-}
-
-export function JobTitlesPage(){
-  const fields=[{name:'name',label:'Job title',required:true}];
-  return <ListPage<{id:string;name:string;active:boolean}> cfg={{title:'Job titles',resource:'job-titles',empty:{title:'No job titles found.'},columns:[{header:'Job title',cell:r=>r.name},{header:'Status',cell:r=>r.active?'Active':'Inactive'}],primary:{label:'Add job title',form:{title:'Add job title',path:'/resource/job-titles',fields}},rowActions:[{label:'Edit',initial:r=>({name:r.name}),form:r=>({title:'Edit job title',path:'/resource/job-titles/'+r.id,method:'PATCH',fields})},{label:'Make inactive',when:r=>r.active,method:'PATCH',path:r=>'/resource/job-titles/'+r.id,body:()=>({active:false})}]}} />;
 }

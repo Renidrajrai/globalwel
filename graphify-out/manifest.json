@@ -1,410 +1,1052 @@
 {
   "manpower-ms/api/package.json": {
-    "mtime": 1795515192.142529,
-    "seen": 1795685208.3318503,
-    "ast_hash": "5b2eccda538cbcb824df37fe5e6c2f26",
-    "semantic_hash": "5b2eccda538cbcb824df37fe5e6c2f26"
+    "mtime": 1798189957.1309347,
+    "seen": 1798190249.994673,
+    "ast_hash": "e49500402e6b841ad95f7b5124c14f1a",
+    "semantic_hash": ""
   },
-  "manpower-ms/api/prisma/migrations/20261123061702_init/migration.sql": {
+  "manpower-ms/api/prisma/legacy-v0.3/migrations/20261123061702_init/migration.sql": {
     "mtime": 1795414622.2204132,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "422051ba631a497895ce1bd6645fdbe4",
-    "semantic_hash": "422051ba631a497895ce1bd6645fdbe4"
+    "semantic_hash": ""
   },
-  "manpower-ms/api/prisma/migrations/20261123102754_core_v03/migration.sql": {
+  "manpower-ms/api/prisma/legacy-v0.3/migrations/20261123102754_core_v03/migration.sql": {
     "mtime": 1795429789.3162425,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "28029655d848fa21265be035d7a96e27",
-    "semantic_hash": "28029655d848fa21265be035d7a96e27"
+    "semantic_hash": ""
   },
-  "manpower-ms/api/prisma/migrations/20261123120000_intake_passport/migration.sql": {
+  "manpower-ms/api/prisma/legacy-v0.3/migrations/20261123120000_intake_passport/migration.sql": {
     "mtime": 1795452074.0757625,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "a523abf0cc52cabe43ba0b1107196041",
-    "semantic_hash": "a523abf0cc52cabe43ba0b1107196041"
+    "semantic_hash": ""
   },
-  "manpower-ms/api/prisma/migrations/20261124022705_candidate_search_nullable_position/migration.sql": {
+  "manpower-ms/api/prisma/legacy-v0.3/migrations/20261124022705_candidate_search_nullable_position/migration.sql": {
     "mtime": 1795487225.401784,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "22681837e56485c84e58512758dc6646",
-    "semantic_hash": "22681837e56485c84e58512758dc6646"
+    "semantic_hash": ""
   },
-  "manpower-ms/api/prisma/migrations/20261124022726_candidate_search_db_rules/migration.sql": {
+  "manpower-ms/api/prisma/legacy-v0.3/migrations/20261124022726_candidate_search_db_rules/migration.sql": {
     "mtime": 1795487360.7400117,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "c45fa82de5901fecfdb733b1288dc93e",
-    "semantic_hash": "c45fa82de5901fecfdb733b1288dc93e"
+    "semantic_hash": ""
   },
-  "manpower-ms/api/prisma/migrations/20261124030000_country_iso3/migration.sql": {
+  "manpower-ms/api/prisma/legacy-v0.3/migrations/20261124030000_country_iso3/migration.sql": {
     "mtime": 1795515281.3996103,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "ef0d62f0c1d3dd906f0e411ec330de39",
-    "semantic_hash": "ef0d62f0c1d3dd906f0e411ec330de39"
+    "semantic_hash": ""
   },
-  "manpower-ms/api/prisma/migrations/20261124120000_business_workflow/migration.sql": {
+  "manpower-ms/api/prisma/legacy-v0.3/migrations/20261124120000_business_workflow/migration.sql": {
     "mtime": 1795535796.3215506,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "c0d0f0bb935bda83b33976fc7c61f644",
-    "semantic_hash": "c0d0f0bb935bda83b33976fc7c61f644"
+    "semantic_hash": ""
   },
-  "manpower-ms/api/prisma/migrations/20261125100000_workflow_corrections/migration.sql": {
+  "manpower-ms/api/prisma/legacy-v0.3/migrations/20261125100000_workflow_corrections/migration.sql": {
     "mtime": 1795588071.4305933,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "fe1c9e2967ae73def65449c425f3ad37",
-    "semantic_hash": "fe1c9e2967ae73def65449c425f3ad37"
+    "semantic_hash": ""
   },
-  "manpower-ms/api/prisma/migrations/20261126120000_restore_integrity_constraints/migration.sql": {
+  "manpower-ms/api/prisma/legacy-v0.3/migrations/20261126120000_restore_integrity_constraints/migration.sql": {
     "mtime": 1795673127.3445702,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "857c90388063f5393e0e080c1ce28a30",
-    "semantic_hash": "857c90388063f5393e0e080c1ce28a30"
+    "semantic_hash": ""
+  },
+  "manpower-ms/api/prisma/legacy-v0.3/migrations/20261126150000_application_position_preferences/migration.sql": {
+    "mtime": 1795689985.7242796,
+    "seen": 1797754278.369542,
+    "ast_hash": "96c5336b523a584ccdfe35a50bc2d67e",
+    "semantic_hash": ""
+  },
+  "manpower-ms/api/prisma/migrations/20261127_init_v1_1/migration.sql": {
+    "mtime": 1795780385.153831,
+    "seen": 1797754278.369542,
+    "ast_hash": "9c459b5d473df6f6f771b3417a98a7c4",
+    "semantic_hash": ""
+  },
+  "manpower-ms/api/scripts/api-smoke.ts": {
+    "mtime": 1798190108.2666724,
+    "seen": 1798190249.994673,
+    "ast_hash": "b1b6d8cb44c6cd868042be91b7078981",
+    "semantic_hash": ""
+  },
+  "manpower-ms/api/scripts/bootstrap-ceo.ts": {
+    "mtime": 1795790171.482922,
+    "seen": 1797754278.369542,
+    "ast_hash": "6cccdef0ff9370fa4b1b101ea4730b12",
+    "semantic_hash": ""
   },
   "manpower-ms/api/scripts/candidate-search-smoke.ts": {
-    "mtime": 1795497972.3865216,
-    "seen": 1795685208.3318503,
-    "ast_hash": "f1c5ec8573748c7c07691e040791c0ad",
-    "semantic_hash": "f1c5ec8573748c7c07691e040791c0ad"
+    "mtime": 1796113398.8415527,
+    "seen": 1797754278.369542,
+    "ast_hash": "ac56d5eafafd4211aeacf9549b82ac2c",
+    "semantic_hash": ""
   },
   "manpower-ms/api/scripts/catalogue-smoke.ts": {
-    "mtime": 1795596268.9273882,
-    "seen": 1795685208.3318503,
-    "ast_hash": "a42a95c9b0f1f49b8067ee8cd4ebe99f",
-    "semantic_hash": "a42a95c9b0f1f49b8067ee8cd4ebe99f"
+    "mtime": 1796204101.1699371,
+    "seen": 1797754278.369542,
+    "ast_hash": "24be80aebea1073c45a6c2af25654cf5",
+    "semantic_hash": ""
   },
   "manpower-ms/api/scripts/origin-smoke.ts": {
     "mtime": 1795496696.0283804,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "28114d69a2a7582809f14777504be5df",
-    "semantic_hash": "28114d69a2a7582809f14777504be5df"
+    "semantic_hash": ""
   },
   "manpower-ms/api/scripts/seed.ts": {
-    "mtime": 1795430244.2951233,
-    "seen": 1795685208.3318503,
-    "ast_hash": "0bfa4365e6719a99e294ef501122c6ab",
-    "semantic_hash": "0bfa4365e6719a99e294ef501122c6ab"
+    "mtime": 1796204101.0622745,
+    "seen": 1797754278.369542,
+    "ast_hash": "fab2e0bb14758b435aae8bef5a5f0a22",
+    "semantic_hash": ""
+  },
+  "manpower-ms/api/scripts/verify-ceo-login.ts": {
+    "mtime": 1795790318.0729165,
+    "seen": 1797754278.369542,
+    "ast_hash": "5e9025269f88a93123ee026497d2d69f",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/app.ts": {
-    "mtime": 1795592167.7061346,
-    "seen": 1795685208.3318503,
-    "ast_hash": "363ccd909c1362c47daf9cad5bf6788f",
-    "semantic_hash": "363ccd909c1362c47daf9cad5bf6788f"
+    "mtime": 1796204329.2331607,
+    "seen": 1797754278.369542,
+    "ast_hash": "ce9a0fa2b7aa962902b08e50334ae10c",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/auth/middleware.ts": {
-    "mtime": 1795496011.715592,
-    "seen": 1795685208.3318503,
-    "ast_hash": "3209ea8658942ede26c74b205975f389",
-    "semantic_hash": "3209ea8658942ede26c74b205975f389"
+    "mtime": 1795781584.775477,
+    "seen": 1797754278.369542,
+    "ast_hash": "2324f86604bf5a3a36fca9243c88bc7f",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/auth/session.ts": {
-    "mtime": 1795414532.934644,
-    "seen": 1795685208.3318503,
-    "ast_hash": "4c9397bbc3aacb9269a0c2a7fc4b6980",
-    "semantic_hash": "4c9397bbc3aacb9269a0c2a7fc4b6980"
+    "mtime": 1795781576.4806852,
+    "seen": 1797754278.369542,
+    "ast_hash": "adf2dcf502feb8c002ec60117d3a8020",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/config/env.ts": {
-    "mtime": 1795496517.528326,
-    "seen": 1795685208.3318503,
-    "ast_hash": "454eee691439d104535dce26c05ad29f",
-    "semantic_hash": "454eee691439d104535dce26c05ad29f"
+    "mtime": 1795781724.859464,
+    "seen": 1797754278.369542,
+    "ast_hash": "2db45438891e8d6e365d27404edd6589",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/db.ts": {
     "mtime": 1795414484.541098,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "ce2f9ffa51cbc99eebf3164f6b08380f",
-    "semantic_hash": "ce2f9ffa51cbc99eebf3164f6b08380f"
+    "semantic_hash": ""
   },
-  "manpower-ms/api/src/lib/approvals.ts": {
-    "mtime": 1795514485.9174745,
-    "seen": 1795685208.3318503,
-    "ast_hash": "5d6bb29123f86a3a43928d785b9df0aa",
-    "semantic_hash": "5d6bb29123f86a3a43928d785b9df0aa"
+  "manpower-ms/api/src/lib/applicationRules.ts": {
+    "mtime": 1798009548.473003,
+    "seen": 1798188557.8616967,
+    "ast_hash": "d0cf1c08c13d8f57c794422b741a7a19",
+    "semantic_hash": ""
+  },
+  "manpower-ms/api/src/lib/applicationSearch.ts": {
+    "mtime": 1796704590.389219,
+    "seen": 1797754278.369542,
+    "ast_hash": "8dfc1e6440dad7051de9bc217ab5fb30",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/lib/audit.ts": {
-    "mtime": 1795414498.9811876,
-    "seen": 1795685208.3318503,
-    "ast_hash": "568d0681158192db0aacd42a55690e74",
-    "semantic_hash": "568d0681158192db0aacd42a55690e74"
+    "mtime": 1795781600.804498,
+    "seen": 1797754278.369542,
+    "ast_hash": "54fdf43661503dd1bcd9f861f539a34e",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/lib/candidateSearch.ts": {
-    "mtime": 1795497750.7002468,
-    "seen": 1795685208.3318503,
-    "ast_hash": "af8c8396674bf4e131a73a52fa5b00f3",
-    "semantic_hash": "af8c8396674bf4e131a73a52fa5b00f3"
+    "mtime": 1795781912.9225101,
+    "seen": 1797754278.369542,
+    "ast_hash": "9c26e29f4b85214350a75ca1469fdb35",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/lib/catalogueRules.ts": {
-    "mtime": 1795673247.154613,
-    "seen": 1795685208.3318503,
-    "ast_hash": "a7b529921b96020aabe76d111b4aaee7",
-    "semantic_hash": "a7b529921b96020aabe76d111b4aaee7"
-  },
-  "manpower-ms/api/src/lib/countryCodes.ts": {
-    "mtime": 1795673494.5413306,
-    "seen": 1795685208.3318503,
-    "ast_hash": "1128a1cd596c6ce75c67e825e6fc44d0",
-    "semantic_hash": "1128a1cd596c6ce75c67e825e6fc44d0"
+    "mtime": 1798009548.4740095,
+    "seen": 1798188557.8616967,
+    "ast_hash": "a8922801cb03802af95ca72729a48500",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/lib/dates.ts": {
     "mtime": 1795487502.7658615,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "f8912771f415dbe5866e04ebe42ae71f",
-    "semantic_hash": "f8912771f415dbe5866e04ebe42ae71f"
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/lib/demandReference.ts": {
-    "mtime": 1795596256.7242825,
-    "seen": 1795685208.3318503,
-    "ast_hash": "9e6db62a057ec21449bdb5c6969beba3",
-    "semantic_hash": "9e6db62a057ec21449bdb5c6969beba3"
+    "mtime": 1795781668.0821598,
+    "seen": 1797754278.369542,
+    "ast_hash": "364704b4c36ae0cc99c7c9d305766d15",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/lib/http.ts": {
-    "mtime": 1795487491.489889,
-    "seen": 1795685208.3318503,
-    "ast_hash": "5bc4d84619e66a1a98527576a3f3739d",
-    "semantic_hash": "5bc4d84619e66a1a98527576a3f3739d"
-  },
-  "manpower-ms/api/src/lib/jobTitles.ts": {
-    "mtime": 1795673549.284211,
-    "seen": 1795685208.3318503,
-    "ast_hash": "10fae5712c29530aba5afe205f615192",
-    "semantic_hash": "10fae5712c29530aba5afe205f615192"
+    "mtime": 1797580025.6263018,
+    "seen": 1797754278.369542,
+    "ast_hash": "c20a99ae46b5da5f01f64598b12a3024",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/lib/passport.ts": {
-    "mtime": 1795487530.4939704,
-    "seen": 1795685208.3318503,
-    "ast_hash": "8c7d913b40747b2442dfd80b4c7221b1",
-    "semantic_hash": "8c7d913b40747b2442dfd80b4c7221b1"
+    "mtime": 1798009548.476008,
+    "seen": 1798188557.8616967,
+    "ast_hash": "9eea7711bac750d4caa4c5797ecd87b7",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/lib/password.ts": {
     "mtime": 1795414497.0938632,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "7db89b00b58ee2e47fb69fda2e2d5e3e",
-    "semantic_hash": "7db89b00b58ee2e47fb69fda2e2d5e3e"
+    "semantic_hash": ""
+  },
+  "manpower-ms/api/src/lib/profilePhoto.ts": {
+    "mtime": 1797649884.79358,
+    "seen": 1797754278.369542,
+    "ast_hash": "97b6111d022bc676d3af67501e639b71",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/lib/routeKit.ts": {
-    "mtime": 1795592168.1290877,
-    "seen": 1795685208.3318503,
-    "ast_hash": "7c0deb2870848f473456584a648acbe8",
-    "semantic_hash": "7c0deb2870848f473456584a648acbe8"
+    "mtime": 1798190036.266251,
+    "seen": 1798190249.994673,
+    "ast_hash": "678aec79fb799f0b8b3629a93752974d",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/rbac/catalog.ts": {
-    "mtime": 1795588226.59742,
-    "seen": 1795685208.3318503,
-    "ast_hash": "9e65bdddaca24dc72e05aeb480448388",
-    "semantic_hash": "9e65bdddaca24dc72e05aeb480448388"
+    "mtime": 1798009548.477007,
+    "seen": 1798188557.8616967,
+    "ast_hash": "473aebde34e6ea410b0b2c391543deb1",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/routes/admin.ts": {
-    "mtime": 1795414567.1398654,
-    "seen": 1795685208.3318503,
-    "ast_hash": "b668cf1c0debdab91e24824b18593831",
-    "semantic_hash": "b668cf1c0debdab91e24824b18593831"
+    "mtime": 1798009534.351046,
+    "seen": 1798188557.8616967,
+    "ast_hash": "11c5d7fd64897b9c17731657dd74c5ff",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/routes/auth.ts": {
-    "mtime": 1795414564.2696862,
-    "seen": 1795685208.3318503,
-    "ast_hash": "7dedd770c98f05e9c343bc47be5be941",
-    "semantic_hash": "7dedd770c98f05e9c343bc47be5be941"
+    "mtime": 1795781594.5071795,
+    "seen": 1797754278.369542,
+    "ast_hash": "26a2e681ab34a2e4c9c6f5819cae12cf",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/routes/catalogue.ts": {
-    "mtime": 1795673549.6651778,
-    "seen": 1795685208.3318503,
-    "ast_hash": "6b1f4203610864b7d16fd3a97f6f5a72",
-    "semantic_hash": "6b1f4203610864b7d16fd3a97f6f5a72"
+    "mtime": 1797845014.8143392,
+    "seen": 1797845271.3148737,
+    "ast_hash": "5b4124b754c95f297a46aa525e4277e9",
+    "semantic_hash": ""
+  },
+  "manpower-ms/api/src/routes/files.ts": {
+    "mtime": 1798009534.3500383,
+    "seen": 1798188557.8616967,
+    "ast_hash": "6f5067a3b4aeb887635255bd64357cae",
+    "semantic_hash": ""
+  },
+  "manpower-ms/api/src/routes/finance.ts": {
+    "mtime": 1798190136.998342,
+    "seen": 1798190249.994673,
+    "ast_hash": "55fddabbb1a63137a5584d6b1b90058d",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/routes/intake.ts": {
-    "mtime": 1795673271.4813426,
-    "seen": 1795685208.3318503,
-    "ast_hash": "c501fa3757b7000176084184630afb3e",
-    "semantic_hash": "c501fa3757b7000176084184630afb3e"
+    "mtime": 1798190036.2692485,
+    "seen": 1798190249.994673,
+    "ast_hash": "7f4a369140a4ce6da97051c5c8f0961c",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/routes/resources.ts": {
-    "mtime": 1795673521.44753,
-    "seen": 1795685208.3318503,
-    "ast_hash": "316864d2401795ce780adbea11a6ce83",
-    "semantic_hash": "316864d2401795ce780adbea11a6ce83"
+    "mtime": 1798009534.3479445,
+    "seen": 1798188557.8616967,
+    "ast_hash": "088ad5131f0880d19c959545459b4233",
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/server.ts": {
     "mtime": 1795414586.2862446,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "543b91955301c087ede054f504109727",
-    "semantic_hash": "543b91955301c087ede054f504109727"
+    "semantic_hash": ""
   },
   "manpower-ms/api/src/types/express.d.ts": {
     "mtime": 1795414534.3807368,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "666b90f4bb18e3b926c3b9e90df892e5",
-    "semantic_hash": "666b90f4bb18e3b926c3b9e90df892e5"
+    "semantic_hash": ""
   },
   "manpower-ms/api/tsconfig.json": {
     "mtime": 1795414855.750846,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "88cc0f6096e1f2d62491126cf25231b0",
-    "semantic_hash": "88cc0f6096e1f2d62491126cf25231b0"
+    "semantic_hash": ""
   },
   "manpower-ms/db/tests.sql": {
-    "mtime": 1795430176.293854,
-    "seen": 1795685208.3318503,
-    "ast_hash": "350784a252dee68a281c598907766b84",
-    "semantic_hash": "350784a252dee68a281c598907766b84"
+    "mtime": 1796204101.4703593,
+    "seen": 1797754278.369542,
+    "ast_hash": "2069c471821c05a4d6035e2aeeee538c",
+    "semantic_hash": ""
   },
   "manpower-ms/docker-compose.yml": {
-    "mtime": 1795414381.3172176,
-    "seen": 1795685208.3318503,
-    "ast_hash": "59df1ecd5ea653302b41326258eba5cd",
-    "semantic_hash": "59df1ecd5ea653302b41326258eba5cd"
+    "mtime": 1796703873.2962754,
+    "seen": 1797754278.369542,
+    "ast_hash": "4d0082b690e74fe8c7193a4ea2515333",
+    "semantic_hash": ""
   },
   "manpower-ms/web/package.json": {
     "mtime": 1795415719.9672048,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "645835c3d2870a4533fa53b06370f03e",
-    "semantic_hash": "645835c3d2870a4533fa53b06370f03e"
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/App.tsx": {
-    "mtime": 1795588487.3443463,
-    "seen": 1795685208.3318503,
-    "ast_hash": "5c9ae49b03c6cf46b4d0ddb05f640007",
-    "semantic_hash": "5c9ae49b03c6cf46b4d0ddb05f640007"
+    "mtime": 1797650091.0715287,
+    "seen": 1797754278.369542,
+    "ast_hash": "771ed1d56d4a2418c92108fed8c27ea5",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/auth/AuthContext.tsx": {
-    "mtime": 1795415223.3144784,
-    "seen": 1795685208.3318503,
-    "ast_hash": "00f5bfc2abf589395a5d37103c2e2241",
-    "semantic_hash": "00f5bfc2abf589395a5d37103c2e2241"
+    "mtime": 1796704252.1489098,
+    "seen": 1797754278.369542,
+    "ast_hash": "99599138fedf03f5146112fb99a1000c",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/auth/RequireAuth.tsx": {
-    "mtime": 1795415226.649184,
-    "seen": 1795685208.3318503,
-    "ast_hash": "ddfdff7e8f34c4d3c626c57b82300ded",
-    "semantic_hash": "ddfdff7e8f34c4d3c626c57b82300ded"
+    "mtime": 1796704252.1499147,
+    "seen": 1797754278.369542,
+    "ast_hash": "90467ad1876c20c726efacec8cb33177",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/components/AppShell.tsx": {
-    "mtime": 1795438352.7820349,
-    "seen": 1795685208.3318503,
-    "ast_hash": "ff721734a0e3dae69dba9285759b2b4c",
-    "semantic_hash": "ff721734a0e3dae69dba9285759b2b4c"
+    "mtime": 1796204099.6385608,
+    "seen": 1797754278.369542,
+    "ast_hash": "d98a1f7edcb3fdfeb86e0431cdef19b1",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/components/Button.tsx": {
-    "mtime": 1795415251.029493,
-    "seen": 1795685208.3318503,
-    "ast_hash": "a9cbbf265406a11679732f9fa06fdf2d",
-    "semantic_hash": "a9cbbf265406a11679732f9fa06fdf2d"
+    "mtime": 1796204099.7406983,
+    "seen": 1797754278.369542,
+    "ast_hash": "f909ff9a402e264f2ffa733aac5001b2",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/components/CurrencySelect.tsx": {
+    "mtime": 1796704252.1369116,
+    "seen": 1797754278.369542,
+    "ast_hash": "d94d9edba6f64ff8d7b4fa288f73f435",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/components/DateInput.tsx": {
+    "mtime": 1797654554.9953556,
+    "seen": 1797754278.369542,
+    "ast_hash": "db55541598904716fbce651adf7cb3c3",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/components/Field.tsx": {
-    "mtime": 1795415254.772066,
-    "seen": 1795685208.3318503,
-    "ast_hash": "3a6859602527892d1b2b6a9d2ce71bc2",
-    "semantic_hash": "3a6859602527892d1b2b6a9d2ce71bc2"
+    "mtime": 1797654565.5808876,
+    "seen": 1797754278.369542,
+    "ast_hash": "234b5d0fb4e1d329a95bc68591ca8a6a",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/components/FormBackdrop.tsx": {
+    "mtime": 1796704215.444602,
+    "seen": 1797754278.369542,
+    "ast_hash": "02090a08b97c939259d97a30d35376af",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/components/NepalDateTime.tsx": {
+    "mtime": 1797654626.5827713,
+    "seen": 1797754278.369542,
+    "ast_hash": "5261f761539896a4abd8aef0b77ac7a8",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/components/engines.tsx": {
-    "mtime": 1795673644.461381,
-    "seen": 1795685208.3318503,
-    "ast_hash": "3c5ee0a780b5320c00f88d0d9c79d5c2",
-    "semantic_hash": "3c5ee0a780b5320c00f88d0d9c79d5c2"
+    "mtime": 1798009611.9824762,
+    "seen": 1798188557.8616967,
+    "ast_hash": "19d4b9f9564f8d2dba3e5b01882b034b",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/components/ui.tsx": {
-    "mtime": 1795521769.3093855,
-    "seen": 1795685208.3318503,
-    "ast_hash": "62eabd0584bb1e460b664c0db088936e",
-    "semantic_hash": "62eabd0584bb1e460b664c0db088936e"
+    "mtime": 1798008439.4306872,
+    "seen": 1798188557.8616967,
+    "ast_hash": "1f4905a899bffb67b780459671db9269",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/lib/api.ts": {
-    "mtime": 1795596003.4581544,
-    "seen": 1795685208.3318503,
-    "ast_hash": "361aa59f12ab8ec31389db3397cd1e54",
-    "semantic_hash": "361aa59f12ab8ec31389db3397cd1e54"
+    "mtime": 1798190108.2686315,
+    "seen": 1798190249.994673,
+    "ast_hash": "5c3cbc32211f02d48c490332658a417f",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/lib/dates.ts": {
-    "mtime": 1795624434.8781197,
-    "seen": 1795685208.3318503,
-    "ast_hash": "cbece592a39b9c4495848b4549758f4b",
-    "semantic_hash": "cbece592a39b9c4495848b4549758f4b"
+    "mtime": 1796026541.5472817,
+    "seen": 1797754278.369542,
+    "ast_hash": "02dd22f22d056c9d31f88ea02b7f2d3e",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/lib/labels.ts": {
+    "mtime": 1796725548.0697384,
+    "seen": 1797754278.369542,
+    "ast_hash": "b94afa4951b3a7a55cfd5cd813d81f68",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/lib/modules.ts": {
-    "mtime": 1795588486.9366813,
-    "seen": 1795685208.3318503,
-    "ast_hash": "d658044a17c4a0588d9b5d639d5bf0fc",
-    "semantic_hash": "d658044a17c4a0588d9b5d639d5bf0fc"
+    "mtime": 1797650091.0725286,
+    "seen": 1797754278.369542,
+    "ast_hash": "1a469e764bd72bf63db1cf13f2508139",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/lib/theme.ts": {
     "mtime": 1795415191.0738165,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "3bd7b6b17f319bdd6900ee6d1eec76be",
-    "semantic_hash": "3bd7b6b17f319bdd6900ee6d1eec76be"
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/lib/useApi.ts": {
     "mtime": 1795673161.02815,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "1af053a04aa1e2384f0c17ccaee1dc75",
-    "semantic_hash": "1af053a04aa1e2384f0c17ccaee1dc75"
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/main.tsx": {
     "mtime": 1795415096.5373635,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "2d6a7ce833438495ced8a0261fa9d4b2",
-    "semantic_hash": "2d6a7ce833438495ced8a0261fa9d4b2"
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/pages/BusinessPages.tsx": {
-    "mtime": 1795673521.9619,
-    "seen": 1795685208.3318503,
-    "ast_hash": "f0e0ab5fbdbe70dc2c10243c44275bb0",
-    "semantic_hash": "f0e0ab5fbdbe70dc2c10243c44275bb0"
+    "mtime": 1798000183.3309443,
+    "seen": 1798000241.903936,
+    "ast_hash": "9104aa0ff4d35c83835685cd723dd2fa",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/pages/DemandPages.tsx": {
-    "mtime": 1795673615.230321,
-    "seen": 1795685208.3318503,
-    "ast_hash": "d409d0393437639cf29fca4d38d15a70",
-    "semantic_hash": "d409d0393437639cf29fca4d38d15a70"
+    "mtime": 1798009596.2183976,
+    "seen": 1798188557.8616967,
+    "ast_hash": "ffaab3986cf1b57ad1fe3eb2216d0b90",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/pages/HomePage.tsx": {
-    "mtime": 1795622104.5209901,
-    "seen": 1795685208.3318503,
-    "ast_hash": "2adf9a20275a9d03c6b1ff2cf597f317",
-    "semantic_hash": "2adf9a20275a9d03c6b1ff2cf597f317"
+    "mtime": 1797654535.9972432,
+    "seen": 1797754278.369542,
+    "ast_hash": "e9e9b3c1e3167a8e2b8d2eea95812026",
+    "semantic_hash": ""
   },
-  "manpower-ms/web/src/pages/IntakePage.tsx": {
-    "mtime": 1795672399.2872167,
-    "seen": 1795685208.3318503,
-    "ast_hash": "c4bce7b362a1d3356d1b683437fe8298",
-    "semantic_hash": "c4bce7b362a1d3356d1b683437fe8298"
+  "manpower-ms/web/src/pages/InterviewsPage.tsx": {
+    "mtime": 1797755586.7301154,
+    "seen": 1797755631.2365265,
+    "ast_hash": "e1bc2170f452d32e2136cc8c90f48beb",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/pages/LoginPage.tsx": {
-    "mtime": 1795415287.782864,
-    "seen": 1795685208.3318503,
-    "ast_hash": "66bbab2ad6902f8e23c205fd5ea09790",
-    "semantic_hash": "66bbab2ad6902f8e23c205fd5ea09790"
+    "mtime": 1796704252.1519206,
+    "seen": 1797754278.369542,
+    "ast_hash": "85d15edbf76824ee3c5d7d1f2ee2f18e",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/pages/PriceVersionModal.tsx": {
-    "mtime": 1795597864.5169759,
-    "seen": 1795685208.3318503,
-    "ast_hash": "1fc0222d38a1195c03100c03004204e1",
-    "semantic_hash": "1fc0222d38a1195c03100c03004204e1"
+    "mtime": 1797654589.5152545,
+    "seen": 1797754278.369542,
+    "ast_hash": "34b357729e398db025a5ac6ad05d30e1",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/administration/ActivityRecordPage.tsx": {
+    "mtime": 1797222496.3862224,
+    "seen": 1797754278.369542,
+    "ast_hash": "f75107f14c86eaa8be64d734c2a304b7",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/administration/UsersPage.tsx": {
+    "mtime": 1797222496.3842225,
+    "seen": 1797754278.369542,
+    "ast_hash": "98b23c279eedbf40ac8fa30134f48f41",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/applicants/ApplicantDetailPage.tsx": {
+    "mtime": 1797650091.0655234,
+    "seen": 1797754278.369542,
+    "ast_hash": "1693aa8ca7ae1311b18459a540d24189",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/applicants/ApplicantPassports.tsx": {
+    "mtime": 1797666234.7767138,
+    "seen": 1797754278.369542,
+    "ast_hash": "b555678016d667e91b9551da3968a99d",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/applicants/ApplicantsPage.tsx": {
+    "mtime": 1797580511.9865086,
+    "seen": 1797754278.369542,
+    "ast_hash": "9fbf7b2513c39dc3e4eb4399958acf16",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/applicants/RegisterApplicantPage.tsx": {
+    "mtime": 1797655002.798131,
+    "seen": 1797754278.369542,
+    "ast_hash": "9a2d397ed25029dc4201f1d3ddb8e0c8",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/applications/ApplicationDetailPage.tsx": {
+    "mtime": 1798190191.342817,
+    "seen": 1798190249.994673,
+    "ast_hash": "1d6c8584e3432fc3ac3f2ba536649f25",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/applications/ApplicationDocuments.tsx": {
+    "mtime": 1797654589.7612665,
+    "seen": 1797754278.369542,
+    "ast_hash": "5f0e398bbca2f24dd03a90107216df6a",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/applications/ApplicationInterviewDialog.tsx": {
+    "mtime": 1797222496.3702276,
+    "seen": 1797754278.369542,
+    "ast_hash": "41d5e46d7788da77b9cff354b1e84efe",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/applications/ApplicationPassportDialog.tsx": {
+    "mtime": 1797580541.397677,
+    "seen": 1797754278.369542,
+    "ast_hash": "18a13046ebf082cb384c65cd86e5ecaa",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/applications/ApplicationTravelDialog.tsx": {
+    "mtime": 1797227453.4830828,
+    "seen": 1797754278.369542,
+    "ast_hash": "68411c303c968aff87f2ebff7d5fb8e5",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/applications/ApplicationsPage.tsx": {
+    "mtime": 1797652157.8306656,
+    "seen": 1797754278.369542,
+    "ast_hash": "13ce8057e43d2871a8cc9daa9a35bcb8",
+    "semantic_hash": ""
   },
   "manpower-ms/web/src/pages/catalogue.tsx": {
     "mtime": 1795589307.8234794,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "ce1f40dbac7f3aefba750002409e5b97",
-    "semantic_hash": "ce1f40dbac7f3aefba750002409e5b97"
+    "semantic_hash": ""
   },
-  "manpower-ms/web/src/pages/ops.tsx": {
-    "mtime": 1795589462.7749772,
-    "seen": 1795685208.3318503,
-    "ast_hash": "f8956fea6b6bd770782670127d52e3d0",
-    "semantic_hash": "f8956fea6b6bd770782670127d52e3d0"
+  "manpower-ms/web/src/pages/countries/ManageCountries.tsx": {
+    "mtime": 1797222496.3882236,
+    "seen": 1797754278.369542,
+    "ast_hash": "2c3c88924f3be2766cb3b9f959a62b70",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/finance/FinancePage.tsx": {
+    "mtime": 1798190191.340804,
+    "seen": 1798190249.994673,
+    "ast_hash": "f5c40d739083a7dd6c0b1d916e0bbf0b",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/finance/PaymentPartActions.tsx": {
+    "mtime": 1798190108.2887776,
+    "seen": 1798190249.994673,
+    "ast_hash": "64168507b66a62d8fbcb8e7fb7ee5383",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/finance/RecordPaymentDialog.tsx": {
+    "mtime": 1798190108.2818036,
+    "seen": 1798190249.994673,
+    "ast_hash": "dea4202186fd218a49a9828595aa411e",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/finance/RefundCalculationDialog.tsx": {
+    "mtime": 1797597456.4418218,
+    "seen": 1797754278.369542,
+    "ast_hash": "fb4c7c3cc6b70b8037e6cc0bd730e4c4",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/finance/paymentAmounts.ts": {
+    "mtime": 1798188371.7049935,
+    "seen": 1798188557.8616967,
+    "ast_hash": "51a81f830f454bd333ed9cd9ce067c69",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/shared/ApiFormDialog.tsx": {
+    "mtime": 1797654639.7862215,
+    "seen": 1797754278.369542,
+    "ast_hash": "a3f71c0bb4fe32d6ea45486a0dd2a3db",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/shared/ApplicantPhoto.tsx": {
+    "mtime": 1797651513.601128,
+    "seen": 1797754278.369542,
+    "ast_hash": "0d0b260d32362cd64a492269c56cafdc",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/shared/displayValues.ts": {
+    "mtime": 1797222496.348298,
+    "seen": 1797754278.369542,
+    "ast_hash": "4a0027e3f460b1a69d254515bb22b627",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/shared/pageLayout.tsx": {
+    "mtime": 1797222496.3452244,
+    "seen": 1797754278.369542,
+    "ast_hash": "772f18b4153c5f3fde77a3367fcf45b9",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/shared/useApiData.ts": {
+    "mtime": 1797222496.3502312,
+    "seen": 1797754278.369542,
+    "ast_hash": "dc7f052e62676c7e0067fc6dfa144569",
+    "semantic_hash": ""
   },
   "manpower-ms/web/tsconfig.json": {
     "mtime": 1795415445.403338,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "f851a9e4c8084d6a0a6a445d40a88287",
-    "semantic_hash": "f851a9e4c8084d6a0a6a445d40a88287"
+    "semantic_hash": ""
   },
   "manpower-ms/web/vite.config.ts": {
     "mtime": 1795516183.7042084,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "552197da8743fbbf18e153eebd52fa45",
-    "semantic_hash": "552197da8743fbbf18e153eebd52fa45"
+    "semantic_hash": ""
+  },
+  "AGENTS.md": {
+    "mtime": 1797667023.083424,
+    "seen": 1797754278.369542,
+    "ast_hash": "209f9881623591bd2ad48030dae4f659",
+    "semantic_hash": ""
+  },
+  "Global_Welfare_Implementation_Prompt_v1.1.md": {
+    "mtime": 1795785298.779541,
+    "seen": 1797754278.369542,
+    "ast_hash": "2d8564a090a72a841ae29932e167b121",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/00 - Home.md": {
+    "mtime": 1796289929.043826,
+    "seen": 1797754278.369542,
+    "ast_hash": "5d5257d30338493d1eb2936043a54d55",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/01 - Project Overview/Business Domain.md": {
+    "mtime": 1796289929.0480084,
+    "seen": 1797754278.369542,
+    "ast_hash": "d9c82596a90bd86cfd686e0a0d27fce6",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/02 - System Architecture/Requests and Permissions.md": {
+    "mtime": 1796290002.5005755,
+    "seen": 1797754278.369542,
+    "ast_hash": "966c6b371e6b945e11a0f628cd373695",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/03 - Modules/Administration and Reporting.md": {
+    "mtime": 1796289929.073377,
+    "seen": 1797754278.369542,
+    "ast_hash": "60d35385120369c969e58a49a21c0ef6",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/03 - Modules/Agencies and Demands.md": {
+    "mtime": 1797845249.2949743,
+    "seen": 1797845271.3148737,
+    "ast_hash": "f88f814e410fc1a3536fcd5f0d96bec0",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/03 - Modules/Applicants and Applications.md": {
+    "mtime": 1797666370.207224,
+    "seen": 1797754278.369542,
+    "ast_hash": "aac6ab9a834a16262688ad98e3e04385",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/03 - Modules/Documents and Verification.md": {
+    "mtime": 1797652224.038704,
+    "seen": 1797754278.369542,
+    "ast_hash": "44a1da5c206b6ebf13743809048e3cb1",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/03 - Modules/Finance and Payments.md": {
+    "mtime": 1798190231.9339013,
+    "seen": 1798190249.994673,
+    "ast_hash": "cedc35bbf67122a1eac6837340911e2b",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/03 - Modules/Interviews and Calendar.md": {
+    "mtime": 1797755588.821964,
+    "seen": 1797755631.2365265,
+    "ast_hash": "cc773a2c2a926cc9cccb0a024b246c8c",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/04 - Business Workflows/Recruitment and Departure.md": {
+    "mtime": 1797652224.0407312,
+    "seen": 1797754278.369542,
+    "ast_hash": "06eb89339bbd174e095d418456bc6afd",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/05 - Database/Database Relationships.md": {
+    "mtime": 1798009348.8276782,
+    "seen": 1798188557.862705,
+    "ast_hash": "58cf0d4db4b4459fd62d607218c6fab5",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/05 - Database/Schema Inventory.md": {
+    "mtime": 1796289929.102382,
+    "seen": 1797754278.369542,
+    "ast_hash": "a149f894f10a61ff2e625a2f4bf64f5a",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/06 - API Reference/Administration API.md": {
+    "mtime": 1798009717.9812791,
+    "seen": 1798188557.862705,
+    "ast_hash": "8de46bd7041b95a53686b9566e1c30c7",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/06 - API Reference/Analytics API.md": {
+    "mtime": 1797580811.6510358,
+    "seen": 1797754278.369542,
+    "ast_hash": "0a99c17139f9ad3cb720833616d4162f",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/06 - API Reference/Authentication API.md": {
+    "mtime": 1796290061.589587,
+    "seen": 1797754278.369542,
+    "ast_hash": "174e7743a1792f9d48102a7a7636207f",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/06 - API Reference/Catalogue API.md": {
+    "mtime": 1797756644.1400962,
+    "seen": 1797756856.9378555,
+    "ast_hash": "030049ae4ae34ac61cfb50a0fe34c00d",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/06 - API Reference/Endpoint Index.md": {
+    "mtime": 1798190231.9329038,
+    "seen": 1798190249.994673,
+    "ast_hash": "c5317a1ff82961df7613829a7e17fc2f",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/06 - API Reference/Files API.md": {
+    "mtime": 1797652224.0458596,
+    "seen": 1797754278.369542,
+    "ast_hash": "953f4895568ea4d06112ed5525f771b3",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/06 - API Reference/Finance API.md": {
+    "mtime": 1798190231.9319575,
+    "seen": 1798190249.994673,
+    "ast_hash": "eb50bc5e5888ea0a00fcd3f9c9ec585c",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/06 - API Reference/Intake API.md": {
+    "mtime": 1798009695.9790163,
+    "seen": 1798188557.862705,
+    "ast_hash": "4205cd3c7e1fb28cbfe599a661086600",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/06 - API Reference/Resource API.md": {
+    "mtime": 1798009695.9806864,
+    "seen": 1798188557.862705,
+    "ast_hash": "2a4a5343cd042487c96b6d0aeb8dc3ef",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/06 - API Reference/Resource Permissions.md": {
+    "mtime": 1797652224.0437255,
+    "seen": 1797754278.369542,
+    "ast_hash": "9875be3b91ece7888c4a92f40ce95157",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/07 - Operations/Local Operations.md": {
+    "mtime": 1796289929.080004,
+    "seen": 1797754278.369542,
+    "ast_hash": "8e3c76371ecc736cd482d007913d90e6",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/08 - Decisions/Decisions and Discrepancies.md": {
+    "mtime": 1797652224.041888,
+    "seen": 1797754278.369542,
+    "ast_hash": "fa14393a207feedd3ccacff059f239f5",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/09 - Development History/Development History.md": {
+    "mtime": 1798190231.9349067,
+    "seen": 1798190249.994673,
+    "ast_hash": "ed876d5c8cebcdf4b4f8c9b16f2f21bf",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/10 - Agent Guide/Vault Maintenance.md": {
+    "mtime": 1796289929.085228,
+    "seen": 1797754278.369542,
+    "ast_hash": "cad0c7e0d460c4ca6a06d906673b0ba2",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/00 - Backlog.md.md": {
+    "mtime": 1797652224.041888,
+    "seen": 1797754278.369542,
+    "ast_hash": "72f325e888a1a4ee26821d34c06fd6ff",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/08 - Decisions Decisions and Discrepancies.md.md": {
+    "mtime": 1797227013.9800992,
+    "seen": 1797754278.369542,
+    "ast_hash": "9928a4e386070463a54efefd19121e95",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Active Tasks/2026-12-15 \u2014 One open application per candidate per job posting (GW-REV-018).md": {
+    "mtime": 1797311350.4487035,
+    "seen": 1797754278.369542,
+    "ast_hash": "7ba625ac23a463ad1643ff3ca9d20f31",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Active Tasks/2026-12-15 \u2014 WP7 rule superseded by GW-REV-018.md": {
+    "mtime": 1797311394.793607,
+    "seen": 1797754278.369542,
+    "ast_hash": "2fefd3b93136af4151d398c00f9c3255",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Active Tasks/Finance-and-Payments-Assessment-Addendum.md": {
+    "mtime": 1797596556.34529,
+    "seen": 1797754278.369542,
+    "ast_hash": "b08770ff3f03d61be0eca41f08a0b928",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Active Tasks/Finance-owner-decisions-2026-12-18.md": {
+    "mtime": 1797596544.3292263,
+    "seen": 1797754278.369542,
+    "ast_hash": "ef12ada414490c4e6036579b21ae3bfe",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Active Tasks/GW-FIN-001-Finance-Integrity-and-Workflow.md": {
+    "mtime": 1797597883.174044,
+    "seen": 1797754278.369542,
+    "ast_hash": "8d9d5c9d9c0d28735e7f7cc9bb8ff761",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Active Tasks/GW-REV-017 - Applicant Registration and Application Workflow Polish.md": {
+    "mtime": 1797227852.0788105,
+    "seen": 1797754278.369542,
+    "ast_hash": "862b353385dcd307d6d69a555cd54572",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Active Tasks/GW-REV-018 \u2014 Obsidian placement and paste instructions.md": {
+    "mtime": 1797311437.7214906,
+    "seen": 1797754278.369542,
+    "ast_hash": "da5eb3047ae80a736af545e987b9035a",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Active Tasks/GW-REV-018 \u2014 Passport Selection, Same-Posting Duplicate Guard and Applicant UI Polish.md": {
+    "mtime": 1797580811.644723,
+    "seen": 1797754278.369542,
+    "ast_hash": "6609416f0b0c7a5ea3382bffab7a5ab6",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Active Tasks/GW-REV-019 \u2014 Recruitment UI and Workflow Refinement.md": {
+    "mtime": 1797652224.0312467,
+    "seen": 1797754278.369542,
+    "ast_hash": "bd4e0370a7f4d23a358f32c60c3f478b",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Active Tasks/Global-Welfare-Finance-System-Assessment-2026-12-18.md": {
+    "mtime": 1798009348.82916,
+    "seen": 1798188557.862705,
+    "ast_hash": "95d4860ae1eca6d595f615d7e47eaa19",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Blocked Tasks/B-001 - Recording Money Before A Payment Plan Exists.mdUntitled.md": {
+    "mtime": 1797597650.7859972,
+    "seen": 1797754278.369542,
+    "ast_hash": "13d4c14fe4fa2c1eb62284d5593cc2ad",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Blocked Tasks/B-002 - Passport Numbers Visible To Staff.md.md": {
+    "mtime": 1797580811.6477232,
+    "seen": 1797754278.369542,
+    "ast_hash": "8fc067ee52e1f93641ef061363149e00",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Blocked Tasks/B-003 - Nepali Language and Nepali Dates.md.md": {
+    "mtime": 1796703284.901784,
+    "seen": 1797754278.369542,
+    "ast_hash": "303e58d4359e23e79184fcbdc867e7ff",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Blocked Tasks/GW-REV-001 - Remove Database Password From Repo.md.md": {
+    "mtime": 1796703908.762419,
+    "seen": 1797754278.369542,
+    "ast_hash": "a59897a1bc8eec970e11eda77df07936",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Blocked Tasks/GW-REV-016 - Rules For Closing An Application.md.md": {
+    "mtime": 1796725019.7793524,
+    "seen": 1797754278.369542,
+    "ast_hash": "19b6e9713ef63ac02f6329390ad42e4d",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/GW-REV-002 \u2014 Fix Left Menu and Dead Links.md": {
+    "mtime": 1796725729.9977524,
+    "seen": 1797754278.369542,
+    "ast_hash": "cd523c046274994de5110f163bc941a8",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/GW-REV-003 - Simple Words and Friendly Status.md": {
+    "mtime": 1796725730.0357425,
+    "seen": 1797754278.369542,
+    "ast_hash": "dbe83bfe027d0649607e43be85e545a3",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/GW-REV-004 - Safer Forms.md.md": {
+    "mtime": 1796704280.374355,
+    "seen": 1797754278.369542,
+    "ast_hash": "e4393417592f54d2b41500dce5a4f6ff",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/GW-REV-006 - Date and Time Pickers.md.md": {
+    "mtime": 1796725730.0924344,
+    "seen": 1797754278.369542,
+    "ast_hash": "823a28e69bf9fcbdb398ff5aedebf12c",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/GW-REV-007 - Show Names Not Numbers.md.md": {
+    "mtime": 1796725074.7616062,
+    "seen": 1797754278.369542,
+    "ast_hash": "e09afb2d7c4eda91bdf81a95140ca00e",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/GW-REV-008 - Find Existing Applicant.md.md": {
+    "mtime": 1796704552.3471305,
+    "seen": 1797754278.369542,
+    "ast_hash": "3d54c0ff4e20e685879a9594c99c5346",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/GW-REV-009 - Search Applications by Person Name.md.md": {
+    "mtime": 1796704611.1700718,
+    "seen": 1797754278.369542,
+    "ast_hash": "15af3fc885d0db71412b9d22ed880de9",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/GW-REV-010 - Add Job Titles Page.md.md": {
+    "mtime": 1796704695.2909305,
+    "seen": 1797754278.369542,
+    "ast_hash": "aac11a9a93e32031b7859dbe3ab0befb",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/GW-REV-011 - Document Types as Dropdown.md.md": {
+    "mtime": 1796704737.9909692,
+    "seen": 1797754278.369542,
+    "ast_hash": "87dbd90ac18d970ab8f06d9d029d548e",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/GW-REV-012 - Needs Attention Box on Home.md.md": {
+    "mtime": 1796704805.3415325,
+    "seen": 1797754278.369542,
+    "ast_hash": "4d112417f9b22ea16619a1083bf4a555",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/GW-REV-013 - Simpler Job Order Form.md.md": {
+    "mtime": 1796725730.124529,
+    "seen": 1797754278.369542,
+    "ast_hash": "102d178a8d9280713f273ca8e080aa34",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/GW-REV-014 - Simpler Finance Screen.md.md": {
+    "mtime": 1796724764.4731262,
+    "seen": 1797754278.369542,
+    "ast_hash": "05aa38bb69f2243830123843184c546a",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/GW-REV-015 - What To Do Next Box.md.md": {
+    "mtime": 1796725730.1849906,
+    "seen": 1797754278.369542,
+    "ast_hash": "1884eff247182fd78e87fb3082b2656b",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/Interview page/GW-INT-001 - Interview Scheduling.md.md": {
+    "mtime": 1796702914.8902698,
+    "seen": 1797754278.369542,
+    "ast_hash": "8cae2cf92e88be6559aa649e531d297f",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/Interview page/GW-INT-001A - Business Workflow.md.md": {
+    "mtime": 1796295441.856502,
+    "seen": 1797754278.369542,
+    "ast_hash": "3eb6b83c25cae0b939d03a92592263e3",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/Interview page/GW-INT-001B - Scheduling Page UI.md.md": {
+    "mtime": 1796295461.3880935,
+    "seen": 1797754278.369542,
+    "ast_hash": "bc70f9ea84225e08d488dcb67bfef2a8",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/Interview page/GW-INT-001C - Technical and API Specification.md.md": {
+    "mtime": 1796296464.0206244,
+    "seen": 1797754278.369542,
+    "ast_hash": "74d6c27ec89c689548d93afa36fe705f",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/Interview page/GW-INT-001D - Acceptance and Test Plan.md.md": {
+    "mtime": 1796633094.199806,
+    "seen": 1797754278.369542,
+    "ast_hash": "b009ce4963840117f1352d45b5a7c9a4",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Completed Tasks/Interview page/GW-INT-002 - Interview Page Polish.md.md": {
+    "mtime": 1796634982.8519163,
+    "seen": 1797754278.369542,
+    "ast_hash": "bb7f96407985bbb64b8e05d76434f87d",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/11 - Development Tasks/Review Index - Staff Walkthrough.md.md": {
+    "mtime": 1796703716.378546,
+    "seen": 1797754278.369542,
+    "ast_hash": "9a9254c5eaf3209c4d632e95985e2b9d",
+    "semantic_hash": ""
+  },
+  "manpower-ms/Globalwelfare/Welcome.md": {
+    "mtime": 1796289025.0935502,
+    "seen": 1797754278.369542,
+    "ast_hash": "15045bc2916c6556162067aa0d611d44",
+    "semantic_hash": ""
+  },
+  "manpower-ms/UI_GUIDE.md": {
+    "mtime": 1795695702.0383496,
+    "seen": 1797754278.369542,
+    "ast_hash": "1cb595bdb070515b662f357e75a13c50",
+    "semantic_hash": ""
+  },
+  "manpower-ms/docs/DATABASE.md": {
+    "mtime": 1796204101.5739312,
+    "seen": 1797754278.369542,
+    "ast_hash": "6c4dc4fc3a5fc9dcf44e77789ac8ce20",
+    "semantic_hash": ""
+  },
+  "manpower-ms/docs/architecture/Global_Welfare_Final_Logical_ERD_v1.1.md": {
+    "mtime": 1796204101.6970568,
+    "seen": 1797754278.369542,
+    "ast_hash": "72ba67f142c55889e5dac5aa53312699",
+    "semantic_hash": ""
   },
   "manpower-ms/web/index.html": {
     "mtime": 1795415058.5923157,
-    "seen": 1795685208.3318503,
+    "seen": 1797754278.369542,
     "ast_hash": "4544ba1916084129d8992365d8ac5739",
-    "semantic_hash": "4544ba1916084129d8992365d8ac5739"
+    "semantic_hash": ""
+  },
+  "manpower-ms/api/prisma/migrations/20261128_fix_trigger_variables/migration.sql": {
+    "mtime": 1795780743.7207453,
+    "seen": 1798188557.8616967,
+    "ast_hash": "823b526eeba74265a2a15c11f07d6a6d",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/src/pages/finance/ExpenseDialogs.tsx": {
+    "mtime": 1798190108.2812595,
+    "seen": 1798190249.994673,
+    "ast_hash": "7a32b9f4ca01a30625caba30f4cc9152",
+    "semantic_hash": ""
+  },
+  "manpower-ms/api/package-lock.json": {
+    "mtime": 1798189957.1770792,
+    "seen": 1798190249.994673,
+    "ast_hash": "a8acf650c624570942d2ebf09b062668",
+    "semantic_hash": ""
+  },
+  "manpower-ms/web/package-lock.json": {
+    "mtime": 1798187504.8584654,
+    "seen": 1798188557.862705,
+    "ast_hash": "d31940aca73cd712a540b39838feec89",
+    "semantic_hash": ""
   }
 }

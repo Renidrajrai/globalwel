@@ -75,3 +75,7 @@ Add this row to `11 - Development Tasks/00 - Backlog.md.md` under the active/rea
 Keep GW-REV-017 in the backlog only as a historical/active task for its already completed work, but update its WP7 status to **Superseded by GW-REV-018 per-posting rule**. Do not leave the old one-open-application-per-candidate rule labelled as the current business rule.
 
 Do not mark GW-REV-018 completed or move it to Completed during setup. No implementation has been authorised yet.
+
+## 2026-12-19 · GW-REV-019
+
+Open for browser verification and owner review. See [[GW-REV-019 — Recruitment UI and Workflow Refinement]].

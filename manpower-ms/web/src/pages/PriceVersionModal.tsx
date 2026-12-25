@@ -1,3 +1,4 @@
+import { DateInput } from '../components/DateInput';
 import { CurrencySelect } from '../components/CurrencySelect';
 import { FormBackdrop } from '../components/FormBackdrop';
 import { useState, type JSX, type ReactNode } from 'react';
@@ -67,8 +68,8 @@ export function PriceVersionModal({ postingId: initialPostingId, onClose }: { po
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="flex flex-col gap-1"><label htmlFor="pv-standard" className="title-4">Total price *</label><input id="pv-standard" type="number" min="0" className={cx.input} value={standardAmount} onChange={(e) => setStandardAmount(e.target.value)} />{fields.standardAmount && <p className="caption-5 text-danger">{fields.standardAmount}</p>}</div>
         <div className="flex flex-col gap-1"><label htmlFor="pv-currency" className="title-4">Currency *</label><CurrencySelect id="pv-currency" className={cx.input} value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />{fields.currency && <p className="caption-5 text-danger">{fields.currency}</p>}</div>
-        <div className="flex flex-col gap-1"><label htmlFor="pv-from" className="title-4">Effective from *</label><input id="pv-from" type="date" className={cx.input} value={from} onChange={(e) => setFrom(e.target.value)} />{fields.effectiveFrom && <p className="caption-5 text-danger">{fields.effectiveFrom}</p>}</div>
-        <div className="flex flex-col gap-1"><label htmlFor="pv-to" className="title-4">Effective to</label><input id="pv-to" type="date" className={cx.input} value={to} onChange={(e) => setTo(e.target.value)} />{fields.effectiveTo && <p className="caption-5 text-danger">{fields.effectiveTo}</p>}</div>
+        <div className="flex flex-col gap-1"><label htmlFor="pv-from" className="title-4">Effective from *</label><DateInput id="pv-from" className={cx.input} value={from} onChange={(e) => setFrom(e.target.value)} />{fields.effectiveFrom && <p className="caption-5 text-danger">{fields.effectiveFrom}</p>}</div>
+        <div className="flex flex-col gap-1"><label htmlFor="pv-to" className="title-4">Effective to</label><DateInput id="pv-to" className={cx.input} value={to} onChange={(e) => setTo(e.target.value)} />{fields.effectiveTo && <p className="caption-5 text-danger">{fields.effectiveTo}</p>}</div>
       </div>
       <div className="flex flex-col gap-1"><label htmlFor="pv-notes" className="title-4">Notes</label><textarea id="pv-notes" rows={3} className={cx.input} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional notes about this price" />{fields.notes && <p className="caption-5 text-danger">{fields.notes}</p>}</div>
     </div>

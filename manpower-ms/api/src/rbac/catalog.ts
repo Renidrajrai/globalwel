@@ -5,4 +5,3 @@ export const ROLES: { code: Role; name: string }[] = [
   { code: 'STAFF', name: 'Staff' },
 ];
 
-export const roleCodes = ROLES.map((role) => role.code);

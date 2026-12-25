@@ -14,6 +14,7 @@ The active Express mounts expose 57 explicit router operations plus the public G
 | POST | `/api/intake/candidates` | [[Intake API]] |
 | POST | `/api/intake/passport-lookup` | [[Intake API]] |
 | POST | `/api/intake/candidates/:id/passports` | [[Intake API]] |
+| PATCH | `/api/intake/candidates/:id/passports/:passportId` | [[Intake API]] |
 | GET | `/api/intake/candidates/:id/passports` | [[Intake API]] |
 | POST | `/api/intake/applications` | [[Intake API]] |
 | GET | `/api/intake/applications/:id` | [[Intake API]] |
@@ -22,7 +23,6 @@ The active Express mounts expose 57 explicit router operations plus the public G
 | POST | `/api/intake/applications/:id/documents` | [[Intake API]] |
 | POST | `/api/intake/applications/:id/candidate-documents` | [[Intake API]] |
 | GET | `/api/intake/interviews` | [[Intake API]] |
-| GET | `/api/intake/interview-options` | [[Intake API]] |
 | POST | `/api/intake/applications/:id/interviews` | [[Intake API]] |
 | PATCH | `/api/intake/interviews/:id` | [[Intake API]] |
 | PUT | `/api/intake/applications/:id/deployment` | [[Intake API]] |
@@ -32,6 +32,7 @@ The active Express mounts expose 57 explicit router operations plus the public G
 | GET | `/api/catalogue/links/history` | [[Catalogue API]] |
 | PATCH | `/api/catalogue/links/:id` | [[Catalogue API]] |
 | POST | `/api/catalogue/demands/with-postings` | [[Catalogue API]] |
+| GET | `/api/catalogue/demands/:id` | [[Catalogue API]] |
 | GET | `/api/catalogue/demands/:id/postings` | [[Catalogue API]] |
 | GET | `/api/catalogue/postings/available` | [[Catalogue API]] |
 | POST | `/api/catalogue/postings/:id/price-versions` | [[Catalogue API]] |
@@ -52,6 +53,10 @@ The active Express mounts expose 57 explicit router operations plus the public G
 | POST | `/api/finance/commissions/:id/payments` | [[Finance API]] |
 | POST | `/api/finance/company-expenses` | [[Finance API]] |
 | GET | `/api/finance/application/:id` | [[Finance API]] |
+| GET | `/api/finance/accounts` | [[Finance API]] |
+| GET | `/api/finance/transactions` | [[Finance API]] |
+| POST | `/api/finance/company-expenses/:id/charge` | [[Finance API]] |
+| GET | `/api/finance/export` | [[Finance API]] |
 | GET | `/api/finance/overview` | [[Finance API]] |
 | GET | `/api/analytics/summary` | [[Analytics API]] |
 | GET | `/api/analytics/search` | [[Analytics API]] |

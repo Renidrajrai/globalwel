@@ -1,0 +1,11 @@
+# The tracked historical checkout duplicates the active manpower-ms application.
+Global Welfare/
+backups/
+.claude/
+**/.obsidian/
+**/.env*
+**/storage/
+**/node_modules/
+**/dist/
+*.dump
+*.zip

@@ -19,3 +19,7 @@ The diagram shows data dependencies. The workspace's deployment form submits `PU
 ## Source references
 
 [ops.tsx](<../../web/src/pages/ops.tsx>) · [intake.ts](<../../api/src/routes/intake.ts>) · [schema.prisma](<../../api/prisma/schema.prisma>)
+
+## 2026-12-19 · GW-REV-019
+
+Final job selection releases the other choices for new attempts unless another open application covers them. See [[GW-REV-019 — Recruitment UI and Workflow Refinement]].

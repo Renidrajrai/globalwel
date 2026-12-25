@@ -11,7 +11,7 @@ import { FinancePage } from './pages/finance/FinancePage';
 import { UsersPage } from './pages/administration/UsersPage';
 import { AuditPage } from './pages/administration/ActivityRecordPage';
 import { AgenciesPage, CompaniesPage } from './pages/BusinessPages';
-import { JobTitlesPage, DemandDetailPage, DemandsPage } from './pages/DemandPages';
+import { DemandDetailPage, DemandsPage } from './pages/DemandPages';
 import RegisterApplicantPage from './pages/applicants/RegisterApplicantPage';
 import InterviewsPage, { ScheduleInterviewsPage } from './pages/InterviewsPage';
 
@@ -57,7 +57,7 @@ export default function App() {
           <Route path="agencies/:id" element={<AgenciesPage />} />
           <Route path="companies" element={<CompaniesPage />} />
           <Route path="companies/:id" element={<CompaniesPage />} />
-          <Route path="job-titles" element={<JobTitlesPage />} />
+          <Route path="job-titles" element={<Navigate replace to="/demands" />} />
           <Route path="demands" element={<DemandsPage />} />
           <Route path="demands/:id" element={<DemandDetailPage />} />
           <Route path="agents" element={<Navigate to="/agencies" replace />} />

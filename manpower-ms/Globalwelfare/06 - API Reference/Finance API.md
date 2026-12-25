@@ -52,17 +52,17 @@ Handler in `api/src/routes/finance.ts`, line 111.
 
 ## POST `/api/finance/payments`
 
-Record a receipt and allocate it to obligations.
+Record a receipt and allocate it to obligations. When `allocations` is left out, the payment fills plan stages in order, then approved charges; if the application is priced and has no plan, the matching plan is created in the same transaction.
 
 **Access** · Authenticated CEO or STAFF.
 
-**JSON body** · `applicationId` (int), `amountReceived` (money), `currency` (currency), `paymentMethod` (text · trimmed.max(50) · optional/null), `transactionReference` (text · trimmed.max(100) · optional/null), `receivedAt` (preprocess((value) => value || undefined, timestamp · optional)), `receiptFileId` (preprocess((value) => value || null, int · nullable)), `allocations` (array(allocationBody).min(1).max(50)).
+**JSON body** · `applicationId` (int), `amountReceived` (money), `currency` (currency), `paymentMethod` (text · trimmed.max(50) · optional/null), `transactionReference` (text · trimmed.max(100) · optional/null), `receivedAt` (preprocess((value) => value || undefined, timestamp · optional)), `receiptFileId` (preprocess((value) => value || null, int · nullable)), `allocations` (array(allocationBody).min(1).max(50) · optional).
 
 **Prisma delegates directly referenced** · `application`, `applicationInstallment`, `applicationAdditionalCharge`, `paymentAllocation`, `candidatePayment`.
 
 **Success envelope** · `201 {data}`.
 
-**Handler restrictions** · 400 Amount received must be greater than zero. 400 Allocations must add up to the amount received. 404 Application not found. 400 Payment currency must match the application. 400 An allocation does not belong to this application. 400 Installment currency must match the payment. 400 Only approved charges can receive payments. 400 Charge currency must match the payment. 409 Payment allocation exceeds the remaining amount due for an obligation.
+**Handler restrictions** · 400 Amount received must be greater than zero. 400 Allocations must add up to the amount received. 404 Application not found. 400 Payment currency must match the application. 400 An allocation does not belong to this application. 400 Installment currency must match the payment. 400 Only approved charges can receive payments. 400 Charge currency must match the payment. 409 Payment allocation exceeds the remaining amount due for an obligation. Without `allocations`: 409 when the amount is more than the applicant owes, and the payment-plan 409 errors when no single active plan fits the price.
 
 Client files referencing this path · `web/src/pages/finance/` and `web/src/pages/applications/ApplicationDetailPage.tsx`.
 
@@ -232,6 +232,20 @@ Client files referencing this path · `web/src/pages/finance/` and `web/src/page
 
 Handler in `api/src/routes/finance.ts`, line 401.
 
+The body also takes `applicantPays` (boolean, default false). When true, one approved charge linked by `companyExpenseId` is created in the same transaction, so the expense appears in Record payment.
+
+## POST `/api/finance/company-expenses/:id/charge`
+
+Charge an existing expense to its applicant (full amount, one linked charge per expense).
+
+**Access** · CEO.
+
+**Success envelope** · `201 {data}` (the charge).
+
+**Handler restrictions** · 404 Expense not found. 400 no application, or a currency other than the application's. 409 already charged, application closed, or refund calculation approved.
+
+Handler in `api/src/routes/finance.ts`.
+
 ## PATCH `/api/finance/company-expenses/:id`
 
 Record the payment of an existing expense (added in GW-FIN-001 WP1, because generic expense writes were closed).
@@ -248,7 +262,7 @@ Handler in `api/src/routes/finance.ts`.
 
 ## GET `/api/finance/application/:id`
 
-Summarize application balances with role-dependent fields.
+Summarize application balances with role-dependent fields. `due` lists unpaid amounts in the order an automatic payment fills them (`Recruitment price` stands for the whole price until a plan exists).
 
 **Access** · Authenticated CEO or STAFF.
 
@@ -262,9 +276,47 @@ Client files referencing this path · `web/src/pages/finance/` and `web/src/page
 
 Handler in `api/src/routes/finance.ts`, line 435.
 
+## GET `/api/finance/accounts`
+
+One row per application with price, received, balance and approval flags. Balances are added up in memory for all matching applications.
+
+**Access** · Authenticated CEO or STAFF. `expenses` and `refundToApprove` are sent to the CEO only.
+
+**Query** · `q` (application search), `show` (empty or `due`), `page` (20 rows each).
+
+**Success envelope** · `200 {data: {rows, total, pageSize}}`.
+
+Handler in `api/src/routes/finance.ts`.
+
+## GET `/api/finance/transactions`
+
+Applicant payments, application expenses, agent payouts and refunds in one list, newest first, with what each was for and who recorded it.
+
+**Access** · Authenticated CEO or STAFF. Staff receive applicant payments only.
+
+**Query** · `q`, `kind` (empty, `PAYMENT`, `EXPENSE`, `AGENT`, `REFUND`), `page` (20 rows each).
+
+**Success envelope** · `200 {data: {rows, total, pageSize}}`.
+
+**Handler restrictions** · 403 when Staff ask for a CEO-only kind.
+
+Handler in `api/src/routes/finance.ts`.
+
+## GET `/api/finance/export`
+
+Excel report (`.xlsx`, written with `write-excel-file`). CEO sheets: Summary, Applicants, Money history, Expenses. Staff sheets: Applicants and Money history with applicant payments only. User text is written as text cells, never formulas. Each download is audited as `FINANCE_EXPORTED`.
+
+**Access** · Authenticated CEO or STAFF.
+
+**Query** · `from`, `to` (optional Nepal dates, both included). Applicant balances are always current. Expenses are dated by expense date.
+
+**Handler restrictions** · 400 when `from` is after `to`.
+
+Handler in `api/src/routes/finance.ts`.
+
 ## GET `/api/finance/overview`
 
-Load the CEO financial overview. All-time totals grouped by currency: `received` = all candidate receipts; `expenses` = all recorded company expenses, paid or unpaid; `commissions` = agreed commission amounts (not payouts); `refunds` = refund payments made; `settlements` = count of settlement records in any status. These are not a cash balance or profit.
+Load the CEO totals for applications, grouped by currency: `received` = all applicant receipts; `toCollect` = unpaid balances, leaving out closed and stopped applications and approved refund calculations; `expenses` = expenses linked to an application, paid or unpaid; `agentPayments` = payouts made; `refunds` = refund payments made. Company-wide expenses with no application are left out. These are not a cash balance or profit.
 
 **Access** · CEO.
 

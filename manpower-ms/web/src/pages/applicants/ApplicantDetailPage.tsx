@@ -1,3 +1,4 @@
+import { ApplicantPhoto } from '../shared/ApplicantPhoto';
 import { statusLabel } from '../../lib/labels';
 import { useState, type JSX } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -12,9 +13,6 @@ import { ApiFormDialog } from '../shared/ApiFormDialog';
 import { CANDIDATE_STATUSES } from './ApplicantsPage';
 import { CandidatePassports } from './ApplicantPassports';
 
-function initials(person: { firstName?: string; lastName?: string }) {
-  return [person.firstName, person.lastName].map((part) => part?.trim()[0] ?? '').join('').toUpperCase() || '?';
-}
 
 export function CandidateDetailPage(): JSX.Element {
   const { can } = useAuth();
@@ -36,9 +34,7 @@ export function CandidateDetailPage(): JSX.Element {
       <PageHeader title="Applicant profile" hint="Personal details, applications and passport history." actions={<><Link className="button-link-primary" to={'/intake?candidateId=' + data.id}>+ New application for this person</Link><Button variant="secondary" onClick={() => setEditOpen(true)}>Edit applicant</Button></>} />
       <section aria-label="Applicant details" className="mt-4 overflow-hidden rounded-2xl border border-line bg-surface">
         <div className="flex flex-wrap items-center gap-4 border-b border-line p-5 sm:p-6">
-          <div aria-hidden="true" className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-soft-matcha text-lg font-semibold text-primary">
-            {initials(data)}
-          </div>
+          <ApplicantPhoto person={data} reload={reload} />
           <div className="min-w-0 flex-1">
             <h2 className="title-2 break-words">{candidateName(data)}</h2>
             <p className="caption-5 mt-1 text-muted">Applicant code {data.candidateCode}</p>

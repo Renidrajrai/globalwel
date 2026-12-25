@@ -568,7 +568,7 @@ The most valuable benchmark is not copying a UI. It is ensuring every money move
 - [resources.ts](https://github.com/Renidrajrai/globalwel/blob/master/manpower-ms/api/src/routes/resources.ts)
 - [schema.prisma](https://github.com/Renidrajrai/globalwel/blob/master/manpower-ms/api/prisma/schema.prisma)
 - [initial v1.1 migration](https://github.com/Renidrajrai/globalwel/blob/master/manpower-ms/api/prisma/migrations/20261127_init_v1_1/migration.sql)
-- [trigger variable migration](https://github.com/Renidrajrai/globalwel/blob/master/manpower-ms/api/prisma/migrations/20261127_fix_trigger_variables/migration.sql)
+- [trigger variable migration](https://github.com/Renidrajrai/globalwel/blob/master/manpower-ms/api/prisma/migrations/20261128_fix_trigger_variables/migration.sql)
 - [API smoke](https://github.com/Renidrajrai/globalwel/blob/master/manpower-ms/api/scripts/api-smoke.ts)
 - [SQL tests](https://github.com/Renidrajrai/globalwel/blob/master/manpower-ms/db/tests.sql)
 - [Finance module note](https://github.com/Renidrajrai/globalwel/blob/master/manpower-ms/Globalwelfare/03%20-%20Modules/Finance%20and%20Payments.md)

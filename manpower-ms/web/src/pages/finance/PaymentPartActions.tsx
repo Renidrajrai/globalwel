@@ -4,7 +4,7 @@ import { ApiFormDialog } from '../shared/ApiFormDialog';
 
 export function ChargeStatusDialog({ charge, onSaved }: { charge: any; onSaved: () => void }): JSX.Element {
   const [open, setOpen] = useState(false);
-  return <><Button size="sm" variant="ghost" onClick={() => setOpen(true)}>Update</Button><ApiFormDialog open={open} form={{ title: `Update charge · ${charge.description}`, path: `/finance/additional-charges/${charge.id}`, method: 'PATCH', fields: [{ name: 'status', label: 'Status', type: 'select', required: true, options: [{ value: 'PENDING', label: 'Pending approval' }, { value: 'APPROVED', label: 'Approved' }, { value: 'REJECTED', label: 'Rejected' }] }] }} initial={{ status: charge.status }} onClose={() => setOpen(false)} onSaved={() => { setOpen(false); onSaved(); }} /></>;
+  return <><Button size="sm" variant="ghost" onClick={() => setOpen(true)}>Change</Button><ApiFormDialog open={open} form={{ title: `Applicant pays back · ${charge.description}`, path: `/finance/additional-charges/${charge.id}`, method: 'PATCH', fields: [{ name: 'status', label: 'Status', type: 'select', required: true, options: [{ value: 'PENDING', label: 'Waiting for approval' }, { value: 'APPROVED', label: 'Approved' }, { value: 'REJECTED', label: 'Do not charge the applicant' }] }] }} initial={{ status: charge.status }} onClose={() => setOpen(false)} onSaved={() => { setOpen(false); onSaved(); }} /></>;
 }
 
 export function InstallmentTriggerDialog({ installment, onSaved }: { installment: any; onSaved: () => void }): JSX.Element {

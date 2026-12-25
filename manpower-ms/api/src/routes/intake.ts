@@ -1,3 +1,4 @@
+import { profilePhoto } from '../lib/profilePhoto';
 import { randomBytes } from 'crypto';
 import { Router } from 'express';
 import { Prisma } from '@prisma/client';
@@ -9,7 +10,7 @@ import { A, actorId, h, idOf, parse, serialize } from '../lib/routeKit';
 import { isRealDate, toDateOnly } from '../lib/dates';
 import {
   decryptPassport, encryptPassport, passportDateProblems, passportHmac,
-  passportNumberProblem, passportStatus, PASSPORT_KEY_VERSION,
+  passportNumberProblem, passportStatus,
 } from '../lib/passport';
 import { availablePostingWhere, resolvePostingPrice } from '../lib/catalogueRules';
 import { CLOSED_APPLICATION_STATUSES, openPostingsForCandidate } from '../lib/applicationRules';
@@ -142,7 +143,6 @@ intakeRouter.post('/candidates/:id/passports', h(async (req, res) => {
       storedFileId: body.storedFileId,
       passportNumberCipher: encryptPassport(body.passportNumber),
       passportLookupHash: hash,
-      keyVersion: PASSPORT_KEY_VERSION,
       issueDate: toDateOnly(body.issueDate),
       expiryDate: toDateOnly(body.expiryDate),
       isCurrent: true,
@@ -153,13 +153,56 @@ intakeRouter.post('/candidates/:id/passports', h(async (req, res) => {
   res.status(201).json({ data: { id: passport.id, heldApplications: held } });
 }));
 
+const passportEdit = passportInput.pick({ issueDate: true, expiryDate: true, storedFileId: true, passportNumber: true })
+  .partial({ storedFileId: true, passportNumber: true });
+
+intakeRouter.patch('/candidates/:id/passports/:passportId', h(async (req, res) => {
+  const candidateId = idOf(req.params.id);
+  const id = idOf(req.params.passportId);
+  const body = parse(passportEdit, req.body);
+  const passport = await prisma.candidatePassport.findUnique({
+    where: { id_candidateId: { id, candidateId } },
+    select: { candidate: { select: { dateOfBirth: true } } },
+  });
+  if (!passport) throw new HttpError(404, 'Passport not found.');
+  const dates = passportDateProblems({
+    dob: passport.candidate.dateOfBirth?.toISOString().slice(0, 10), issue: body.issueDate, expiry: body.expiryDate,
+  });
+  if (Object.keys(dates).length) throw new HttpError(400, 'Passport dates are invalid.', dates);
+  if (body.passportNumber) {
+    if (req.auth!.user.role !== 'CEO') throw new HttpError(403, 'Only the CEO can edit a passport number.');
+    const problem = passportNumberProblem(body.passportNumber, 'NP');
+    if (problem) throw new HttpError(400, problem, { passportNumber: problem });
+  }
+  if (body.storedFileId && req.auth!.user.role !== 'CEO') {
+    const upload = await prisma.storedFile.findFirst({
+      where: { id: body.storedFileId, uploadedById: actorId(req) }, select: { id: true },
+    });
+    if (!upload) throw new HttpError(403, 'Upload a replacement passport scan.');
+  }
+  await prisma.candidatePassport.update({
+    where: { id_candidateId: { id, candidateId } },
+    data: {
+      issueDate: toDateOnly(body.issueDate), expiryDate: toDateOnly(body.expiryDate),
+      storedFileId: body.storedFileId,
+      ...(body.passportNumber ? {
+        passportNumberCipher: encryptPassport(body.passportNumber),
+        passportLookupHash: passportHmac(body.passportNumber),
+      } : {}),
+    },
+  });
+  await A(req, 'PASSPORT_UPDATED', 'candidate', candidateId, { passportId: id });
+  res.json({ data: { id } });
+}));
+
 intakeRouter.get('/candidates/:id/passports', h(async (req, res) => {
   const rows = await prisma.candidatePassport.findMany({
     where: { candidateId: idOf(req.params.id) }, orderBy: { expiryDate: 'desc' },
-    select: { id: true, issueDate: true, expiryDate: true, isCurrent: true, passportNumberCipher: true },
+    select: { id: true, storedFileId: true, issueDate: true, expiryDate: true, isCurrent: true, passportNumberCipher: true },
   });
   const data = rows.map((row) => ({
     id: row.id,
+    storedFileId: row.storedFileId,
     issueDate: row.issueDate,
     expiryDate: row.expiryDate,
     isCurrent: row.isCurrent,
@@ -180,8 +223,7 @@ const applicationBody = z.object({
   preferences: z.array(z.object({
     jobPostingId: int,
     preferenceOrder: z.coerce.number().int().positive().optional(),
-    outcome: z.string().trim().max(50).nullish(),
-  })).min(1).max(20),
+  })).min(1).max(3),
 });
 
 const HOLD_NO_PASSPORT = 'No passport on file';
@@ -277,7 +319,7 @@ intakeRouter.post('/applications', h(async (req, res) => {
       applicationId: row.id,
       jobPostingId: item.jobPostingId,
       preferenceOrder: item.preferenceOrder ?? index + 1,
-      outcome: item.outcome ?? null,
+      outcome: null,
     })) });
     return row;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
@@ -307,7 +349,7 @@ intakeRouter.get('/candidates/:id/open-postings', h(async (req, res) => {
 intakeRouter.get('/applications/:id', h(async (req, res) => {
   const ceoOnly = req.auth!.user.role === 'CEO';
   const row = await prisma.application.findUnique({ where: { id: idOf(req.params.id) }, include: {
-    candidate: true,
+    candidate: { include: profilePhoto },
     usedPassport: { select: { id: true, issueDate: true, expiryDate: true, isCurrent: true, storedFile: { select: { id: true, originalFileName: true, mimeType: true, fileSize: true } } } },
     selectedJobPosting: { include: { jobTitle: true, demand: { include: { link: { include: { company: true, agency: true } } } } } },
     priceVersion: { include: { components: true } },
@@ -323,7 +365,7 @@ intakeRouter.get('/applications/:id', h(async (req, res) => {
     deployment: true,
     paymentPlan: { include: { installments: { include: { allocations: true } } } },
     payments: { include: { allocations: true } },
-    additionalCharges: { select: { id: true, applicationId: true, description: true, amount: true, currency: true, status: true, chargedAt: true, allocations: { select: { id: true, amount: true } } }, orderBy: { chargedAt: 'desc' } },
+    additionalCharges: { select: { id: true, applicationId: true, description: true, amount: true, currency: true, status: true, chargedAt: true, ...(ceoOnly ? { companyExpenseId: true } : {}), allocations: { select: { id: true, amount: true } } }, orderBy: { chargedAt: 'desc' } },
     ...(ceoOnly ? { settlement: { include: { lines: true, refunds: true } }, commission: { include: { payments: true } } } : {}),
   } });
   if (!row) throw new HttpError(404, 'Application not found.');
@@ -340,13 +382,20 @@ intakeRouter.post('/applications/:id/select-posting', h(async (req, res) => {
     if (!application.preferences.some((item) => item.jobPostingId === jobPostingId))
       throw new HttpError(400, 'Choose one of the recorded job preferences.', { jobPostingId: 'Not a preference.' });
     const price = await resolvePostingPrice(tx, jobPostingId);
-    await tx.application.update({ where: { id: applicationId }, data: {
+    const claimed = await tx.application.updateMany({ where: { id: applicationId, selectedJobPostingId: null }, data: {
       selectedJobPostingId: jobPostingId,
       priceVersionId: price.price.id,
       currency: price.currency,
       agreedBaseAmount: price.total,
       agreedTotalSnapshot: price.total,
     } });
+    if (!claimed.count) throw new HttpError(409, 'A posting is already selected.');
+    for (const preference of application.preferences) {
+      await tx.applicationJobPreference.update({
+        where: { applicationId_jobPostingId: { applicationId, jobPostingId: preference.jobPostingId } },
+        data: { outcome: preference.jobPostingId === jobPostingId ? 'SELECTED' : 'NOT_SELECTED' },
+      });
+    }
     if (price.components.length) await tx.applicationPriceComponent.createMany({ data: price.components.map((item) => ({
       applicationId, componentName: item.name, amount: item.amount, currency: price.currency,
     })) });
@@ -638,8 +687,10 @@ intakeRouter.post('/interviews/bulk', h(async (req, res) => {
     await checkDemandPosting(tx, demandId, jobPostingId);
     const count = await tx.application.count({ where: { id: { in: applicationIds }, ...eligibleApplications(jobPostingId) } });
     if (count !== applicationIds.length) throw new HttpError(400, 'One or more applications do not belong to this posting.');
-    const created = await tx.applicationInterview.createMany({ data: applicationIds.map(applicationId => ({
-      applicationId, jobPostingId, recordedById: performedById, roundType, scheduledAt: new Date(scheduledAt), notes,
+    const startMs = Date.parse(scheduledAt);
+    const created = await tx.applicationInterview.createMany({ data: applicationIds.map((applicationId, index) => ({
+      applicationId, jobPostingId, recordedById: performedById, roundType, notes,
+      scheduledAt: new Date(startMs + index * 20 * 60_000),
     })) });
     await tx.applicationTimelineEvent.createMany({ data: applicationIds.map(applicationId => ({
       applicationId, performedById, eventType: 'INTERVIEW_SCHEDULED', title: roundType,
@@ -647,25 +698,6 @@ intakeRouter.post('/interviews/bulk', h(async (req, res) => {
     return created.count;
   }, { isolationLevel: 'Serializable' });
   res.status(201).json({ success: true, createdCount });
-}));
-
-intakeRouter.get('/interview-options', h(async (req, res) => {
-  const { q } = parse(z.object({ q: interviewQuery }), req.query);
-  if (q.length < 2) return res.json({ data: [] });
-  const applications = await prisma.application.findMany({
-    where: applicantSearch(q),
-    select: {
-      id: true, applicationCode: true, status: true, selectedJobPostingId: true,
-      candidate: { select: applicantSelect },
-      preferences: {
-        orderBy: [{ preferenceOrder: 'asc' }, { jobPostingId: 'asc' }],
-        select: { jobPostingId: true, preferenceOrder: true, jobPosting: { select: interviewPostingSelect } },
-      },
-    },
-    orderBy: { id: 'desc' },
-    take: 20,
-  });
-  res.json({ data: applications });
 }));
 
 intakeRouter.post('/applications/:id/interviews', h(async (req, res) => {

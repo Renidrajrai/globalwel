@@ -3,3 +3,6 @@ dist/
 .env
 *.pem
 *.log
+
+# Uploaded files (passports, receipts, photos). Never commit.
+api/storage/

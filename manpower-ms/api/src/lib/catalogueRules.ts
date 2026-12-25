@@ -24,9 +24,6 @@ export function currentPriceWhere(): Prisma.JobPriceVersionWhereInput {
   };
 }
 
-export const sumComponents = (components: { amount: Prisma.Decimal }[]) =>
-  components.reduce((total, component) => total.plus(component.amount), new Prisma.Decimal(0));
-
 export async function resolvePostingPrice(tx: Prisma.TransactionClient, postingId: number) {
   const posting = await tx.jobPosting.findFirst({
     where: { id: postingId, ...availablePostingWhere() },

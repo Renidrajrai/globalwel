@@ -686,7 +686,7 @@ export function ScheduleInterviewsPage() {
               <label className="flex flex-col gap-1.5">
                 <FieldLabel>Date and time</FieldLabel>
                 <input required type="datetime-local" value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} className={inputClass} />
-                <span className="caption-6 text-muted">Nepal time (UTC+05:45)</span>
+                <span className="caption-6 text-muted">Nepal time (UTC+05:45). Interviews start 20 minutes apart.</span>
               </label>
               <label className="flex flex-col gap-1.5">
                 <FieldLabel>Interview type</FieldLabel>

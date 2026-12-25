@@ -1,6 +1,7 @@
 import { applicationSearch } from '../lib/applicationSearch';
 import { Router } from 'express';
 import { Prisma } from '@prisma/client';
+import writeExcelFile from 'write-excel-file/node';
 import { z } from 'zod';
 import { prisma } from '../db';
 import { requireCeo, requireRole } from '../auth/middleware';
@@ -19,25 +20,30 @@ const positiveCents = positiveMoney.refine((value) => {
   const amount = new Prisma.Decimal(String(value));
   return amount.decimalPlaces() <= 2 && amount.lte('999999999999.99');
 }, 'Enter a positive amount with at most two decimal places.');
+// Retained deduction lines may be zero but must still fit the column exactly.
+const cents = money.refine((value) => new Prisma.Decimal(String(value)).decimalPlaces() <= 2, 'Enter an amount with at most two decimal places.');
+const expenseStatus = z.string().trim().transform((value) => value.toUpperCase()).pipe(z.enum(['UNPAID', 'PAID']));
 const optionalId = z.preprocess((value) => value === '' || value === undefined ? null : value, int.nullable());
 const settlementLine = z.object({
   companyExpenseId: optionalId.optional(),
   deductionType: z.string().trim().min(2).max(50),
   description: z.string().trim().min(3).max(500),
-  retainedAmount: money,
+  retainedAmount: cents,
 });
 
 // A deduction line may point at the company expense it recovers. The expense must belong to the
 // same application and use the settlement currency. Runs before any line is written or deleted.
-async function checkSettlementExpenses(tx: Prisma.TransactionClient, applicationId: number, currency: string, lines: { companyExpenseId?: number | null }[]) {
+async function checkSettlementExpenses(tx: Prisma.TransactionClient, applicationId: number, currency: string, lines: { companyExpenseId?: number | null; retainedAmount: number }[]) {
   const ids = [...new Set(lines.map((line) => line.companyExpenseId).filter((id): id is number => id != null))];
   if (!ids.length) return;
-  const expenses = await tx.companyExpense.findMany({ where: { id: { in: ids } }, select: { id: true, applicationId: true, currency: true } });
+  if (ids.length !== lines.filter((line) => line.companyExpenseId != null).length) throw new HttpError(400, 'The same expense is deducted twice. Keep one deduction for it.', { companyExpenseId: 'Used twice.' });
+  const expenses = await tx.companyExpense.findMany({ where: { id: { in: ids } }, select: { id: true, applicationId: true, currency: true, amount: true } });
   for (const id of ids) {
     const expense = expenses.find((item) => item.id === id);
     if (!expense) throw new HttpError(400, 'A linked company expense was not found.', { companyExpenseId: 'Not found.' });
     if (expense.applicationId !== applicationId) throw new HttpError(400, 'A linked company expense belongs to a different application.', { companyExpenseId: 'Different application.' });
     if (expense.currency !== currency) throw new HttpError(400, 'A linked company expense uses a different currency.', { companyExpenseId: 'Different currency.' });
+    if (dec(lines.find((line) => line.companyExpenseId === id)!.retainedAmount).gt(expense.amount)) throw new HttpError(400, 'A deduction is more than the expense it recovers.', { retainedAmount: 'More than the expense.' });
   }
 }
 const currency = z.string().trim().length(3).transform((value) => value.toUpperCase());
@@ -59,16 +65,15 @@ financeRouter.post('/payment-plan-templates/:id/activate', requireCeo, h(async (
   res.json({ data: serialize(row) });
 }));
 
-financeRouter.post('/applications/:id/payment-plan', h(async (req, res) => {
-  const applicationId = idOf(req.params.id);
-  const application = await prisma.application.findUnique({ where: { id: applicationId } });
+async function createPaymentPlan(tx: Prisma.TransactionClient, applicationId: number) {
+  const application = await tx.application.findUnique({ where: { id: applicationId } });
   if (!application) throw new HttpError(404, 'Application not found.');
   if (!application.agreedTotalSnapshot) throw new HttpError(400, 'Agree a price before creating a payment plan.');
-  if (await prisma.applicationPaymentPlan.findUnique({ where: { applicationId }, select: { id: true } }))
+  if (await tx.applicationPaymentPlan.findUnique({ where: { applicationId }, select: { id: true } }))
     throw new HttpError(409, 'This application already has a payment plan.');
 
   const agreed = application.agreedTotalSnapshot;
-  const templates = await prisma.paymentPlanTemplate.findMany({
+  const templates = await tx.paymentPlanTemplate.findMany({
     where: {
       status: 'ACTIVE',
       currency: application.currency,
@@ -100,13 +105,39 @@ financeRouter.post('/applications/:id/payment-plan', h(async (req, res) => {
     };
   });
 
-  const plan = await prisma.applicationPaymentPlan.create({ data: {
+  return tx.applicationPaymentPlan.create({ data: {
     applicationId,
     paymentPlanTemplateId: templates[0]!.id,
     agreedAmountSnapshot: agreed,
     currency: application.currency,
     installments: { create: installments },
   } });
+}
+
+// What the applicant still owes, in the order a payment fills it: plan stages first, then approved charges.
+// Before a plan exists the agreed price is one line; recording the first payment creates the plan.
+type AmountDue = { key: string; label: string; remaining: Prisma.Decimal; installmentId?: number; additionalChargeId?: number };
+async function amountsDue(tx: Prisma.TransactionClient, applicationId: number): Promise<AmountDue[]> {
+  const application = await tx.application.findUniqueOrThrow({ where: { id: applicationId }, select: {
+    currency: true, agreedTotalSnapshot: true,
+    paymentPlan: { include: { installments: { orderBy: { sequenceNumber: 'asc' }, include: { allocations: true } } } },
+    additionalCharges: { where: { status: { in: ['APPROVED', 'PAID'] } }, orderBy: { id: 'asc' }, include: { allocations: true } },
+  } });
+  const unpaid = (amount: Prisma.Decimal, allocations: { amount: Prisma.Decimal }[]) => amount.minus(sum(allocations.map((item) => item.amount)));
+  const plan = application.paymentPlan;
+  const price: AmountDue[] = plan
+    ? plan.currency !== application.currency ? [] : plan.installments.map((item) => ({ key: `part:${item.id}`, label: item.milestoneNameSnapshot, remaining: unpaid(item.amountDue, item.allocations), installmentId: item.id }))
+    : application.agreedTotalSnapshot ? [{ key: 'price', label: 'Recruitment price', remaining: application.agreedTotalSnapshot }] : [];
+  return [
+    ...price,
+    ...application.additionalCharges.filter((item) => item.currency === application.currency)
+      .map((item) => ({ key: `charge:${item.id}`, label: item.description, remaining: unpaid(item.amount, item.allocations), additionalChargeId: item.id })),
+  ].filter((item) => item.remaining.gt(0));
+}
+
+financeRouter.post('/applications/:id/payment-plan', h(async (req, res) => {
+  const applicationId = idOf(req.params.id);
+  const plan = await prisma.$transaction((tx) => createPaymentPlan(tx, applicationId));
   await A(req, 'PAYMENT_PLAN_CREATED', 'application', applicationId);
   res.status(201).json({ data: serialize(plan) });
 }));
@@ -141,7 +172,7 @@ financeRouter.post('/installments/:id/trigger', h(async (req, res) => {
 const allocationBody = z.object({
   installmentId: int.optional(),
   additionalChargeId: int.optional(),
-  amount: positiveMoney,
+  amount: positiveCents,
 }).refine((value) => Boolean(value.installmentId) !== Boolean(value.additionalChargeId), {
   message: 'Choose exactly one installment or additional charge.',
 });
@@ -149,24 +180,45 @@ const allocationBody = z.object({
 financeRouter.post('/payments', h(async (req, res) => {
   const body = parse(z.object({
     applicationId: int,
-    amountReceived: money,
+    amountReceived: positiveCents,
     currency,
     paymentMethod: z.string().trim().max(50).nullish(),
     transactionReference: z.string().trim().max(100).nullish(),
     receivedAt: z.preprocess((value) => value || undefined, timestamp.optional()),
     receiptFileId: z.preprocess((value) => value || null, int.nullable()),
-    allocations: z.array(allocationBody).min(1).max(50),
+    // Left out: the payment fills the oldest amounts due first.
+    allocations: z.array(allocationBody).min(1).max(50).optional(),
   }), req.body);
   if (dec(body.amountReceived).lte(0)) throw new HttpError(400, 'Amount received must be greater than zero.');
-  if (!sum(body.allocations.map((item) => dec(item.amount))).eq(dec(body.amountReceived)))
+  if (body.allocations && !sum(body.allocations.map((item) => dec(item.amount))).eq(dec(body.amountReceived)))
     throw new HttpError(400, 'Allocations must add up to the amount received.');
 
+  let planCreated = false;
   const payment = await prisma.$transaction(async (tx) => {
-    const application = await tx.application.findUnique({ where: { id: body.applicationId }, select: { currency: true } });
+    const application = await tx.application.findUnique({ where: { id: body.applicationId }, select: { currency: true, closedAt: true } });
     if (!application) throw new HttpError(404, 'Application not found.');
+    if (application.closedAt) throw new HttpError(409, 'This application is closed, so new payments cannot be recorded.');
     if (application.currency !== body.currency) throw new HttpError(400, 'Payment currency must match the application.');
+    if ((await tx.applicationSettlement.findUnique({ where: { applicationId: body.applicationId }, select: { status: true } }))?.status === 'APPROVED')
+      throw new HttpError(409, 'A refund calculation is already approved for this application, so new payments cannot be recorded.');
+    let allocations = body.allocations;
+    if (!allocations) {
+      if ((await amountsDue(tx, body.applicationId)).some((item) => item.key === 'price')) {
+        await createPaymentPlan(tx, body.applicationId);
+        planCreated = true;
+      }
+      let left = dec(body.amountReceived);
+      allocations = [];
+      for (const item of await amountsDue(tx, body.applicationId)) {
+        const amount = Prisma.Decimal.min(left, item.remaining);
+        if (amount.lte(0)) break;
+        allocations.push({ installmentId: item.installmentId, additionalChargeId: item.additionalChargeId, amount: amount.toNumber() });
+        left = left.minus(amount);
+      }
+      if (left.gt(0)) throw new HttpError(409, `This is ${body.currency} ${left.toFixed(2)} more than the applicant owes. Reduce the amount, or add an expense the applicant pays back first.`);
+    }
     const requested = new Map<string, Prisma.Decimal>();
-    for (const item of body.allocations) {
+    for (const item of allocations) {
       const key = item.installmentId ? `i:${item.installmentId}` : `c:${item.additionalChargeId}`;
       requested.set(key, (requested.get(key) ?? new Prisma.Decimal(0)).plus(dec(item.amount)));
       if (item.installmentId) {
@@ -201,7 +253,7 @@ financeRouter.post('/payments', h(async (req, res) => {
       receiptFileId: body.receiptFileId,
       receivedById: actorId(req),
     } });
-    await tx.paymentAllocation.createMany({ data: body.allocations.map((item) => ({
+    await tx.paymentAllocation.createMany({ data: allocations.map((item) => ({
       candidatePaymentId: row.id,
       installmentId: item.installmentId ?? null,
       additionalChargeId: item.additionalChargeId ?? null,
@@ -218,6 +270,7 @@ financeRouter.post('/payments', h(async (req, res) => {
     }
     return row;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  if (planCreated) await A(req, 'PAYMENT_PLAN_CREATED', 'application', body.applicationId);
   await A(req, 'CANDIDATE_PAYMENT_RECORDED', 'application', body.applicationId);
   res.status(201).json({ data: serialize(payment) });
 }));
@@ -226,13 +279,14 @@ financeRouter.post('/additional-charges', h(async (req, res) => {
   const body = parse(z.object({
     applicationId: int,
     description: z.string().trim().min(3).max(500),
-    amount: money,
+    amount: positiveCents,
     currency,
     status: z.enum(['PENDING', 'APPROVED']).default('PENDING'),
   }), req.body);
   if (body.amount <= 0) throw new HttpError(400, 'Charge amount must be greater than zero.');
-  const application = await prisma.application.findUnique({ where: { id: body.applicationId }, select: { currency: true } });
+  const application = await prisma.application.findUnique({ where: { id: body.applicationId }, select: { currency: true, closedAt: true } });
   if (!application) throw new HttpError(404, 'Application not found.');
+  if (application.closedAt) throw new HttpError(409, 'This application is closed, so new charges cannot be added.');
   if (application.currency !== body.currency) throw new HttpError(400, 'Charge currency must match the application.');
   const charge = await prisma.applicationAdditionalCharge.create({ data: body });
   await A(req, 'ADDITIONAL_CHARGE_CREATED', 'application', body.applicationId);
@@ -246,8 +300,9 @@ financeRouter.patch('/additional-charges/:id', h(async (req, res) => {
     const current = await tx.applicationAdditionalCharge.findUnique({ where: { id }, include: { allocations: true } });
     if (!current) throw new HttpError(404, 'Additional charge not found.');
     if (current.status === 'PAID' || current.allocations.length > 0 && status !== 'APPROVED') throw new HttpError(409, 'A charge with recorded payments cannot be moved out of its payable status.');
+    if (status === 'APPROVED') await checkCanCharge(tx, current.applicationId, current.currency);
     return tx.applicationAdditionalCharge.update({ where: { id }, data: { status } });
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   await A(req, 'ADDITIONAL_CHARGE_STATUS_UPDATED', 'application_additional_charge', id);
   res.json({ data: serialize(charge) });
 }));
@@ -317,8 +372,11 @@ financeRouter.post('/settlements/:id/approve', requireCeo, h(async (req, res) =>
     const current = await tx.applicationSettlement.findUnique({ where: { id: settlementId } });
     if (!current) throw new HttpError(404, 'Settlement not found.');
     if (current.status !== 'DRAFT') throw new HttpError(409, 'Only a draft settlement can be approved.');
+    const received = await tx.candidatePayment.aggregate({ where: { applicationId: current.applicationId }, _sum: { amountReceived: true } });
+    if (!new Prisma.Decimal(received._sum.amountReceived ?? 0).eq(current.totalReceivedSnapshot))
+      throw new HttpError(409, 'Payments changed after this refund calculation was made. Open the draft and save it again before approving.');
     return tx.applicationSettlement.update({ where: { id: settlementId }, data: { status: 'APPROVED' } });
-  });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   await A(req, 'SETTLEMENT_APPROVED', 'application_settlement', settlementId);
   res.json({ data: serialize(settlement) });
 }));
@@ -332,7 +390,7 @@ const receiptFields = {
 financeRouter.post('/refund-payments', requireCeo, h(async (req, res) => {
   const body = parse(z.object({
     settlementId: int,
-    amountRefunded: positiveMoney,
+    amountRefunded: positiveCents,
     currency,
     refundedAt: z.preprocess((value) => value || undefined, timestamp.optional()),
     ...receiptFields,
@@ -364,7 +422,7 @@ financeRouter.post('/commissions', requireCeo, h(async (req, res) => {
   const body = parse(z.object({
     applicationId: int,
     referralPartnerId: int,
-    agreedAmount: money,
+    agreedAmount: positiveCents,
     currency,
     status: z.string().trim().max(30).default('PENDING'),
     notes: z.string().trim().max(1000).nullish(),
@@ -388,6 +446,10 @@ financeRouter.post('/commissions/:id/payments', requireCeo, h(async (req, res) =
   const commission = await prisma.partnerCommission.findUnique({ where: { id: idOf(req.params.id) } });
   if (!commission) throw new HttpError(404, 'Commission not found.');
   if (commission.currency !== body.currency) throw new HttpError(400, 'Payment currency must match the commission.');
+  // The database also refuses this; checking here gives a clear message instead of a server error.
+  const paid = await prisma.commissionPayment.aggregate({ where: { commissionId: commission.id }, _sum: { amountPaid: true } });
+  if (new Prisma.Decimal(paid._sum.amountPaid ?? 0).plus(dec(body.amountPaid)).gt(commission.agreedAmount))
+    throw new HttpError(409, 'Agent payments cannot exceed the agreed amount.');
   const payment = await prisma.commissionPayment.create({ data: {
     commissionId: commission.id,
     amountPaid: body.amountPaid,
@@ -401,6 +463,33 @@ financeRouter.post('/commissions/:id/payments', requireCeo, h(async (req, res) =
   res.status(201).json({ data: serialize(payment) });
 }));
 
+async function checkCanCharge(tx: Prisma.TransactionClient, applicationId: number, currency: string) {
+  const application = await tx.application.findUnique({ where: { id: applicationId }, select: { currency: true, closedAt: true, settlement: { select: { status: true } } } });
+  if (!application) throw new HttpError(404, 'Application not found.');
+  if (application.closedAt) throw new HttpError(409, 'This application is closed, so the applicant cannot be charged.');
+  if (application.settlement?.status === 'APPROVED') throw new HttpError(409, 'A refund calculation is already approved, so the applicant cannot be charged.');
+  if (application.currency !== currency) throw new HttpError(400, `The applicant pays in ${application.currency}, so an expense in ${currency} cannot be charged to them.`, { currency: `Use ${application.currency}.` });
+}
+
+// The applicant owes the full expense through one linked charge, which Record payment then lists.
+async function chargeExpense(tx: Prisma.TransactionClient, expense: { id: number; applicationId: number | null; description: string; amount: Prisma.Decimal; currency: string }) {
+  if (!expense.applicationId) throw new HttpError(400, 'Only an expense for an application can be charged to an applicant.');
+  await checkCanCharge(tx, expense.applicationId, expense.currency);
+  if (await tx.applicationAdditionalCharge.count({ where: { companyExpenseId: expense.id } })) throw new HttpError(409, 'The applicant is already charged for this expense.');
+  return tx.applicationAdditionalCharge.create({ data: { applicationId: expense.applicationId, companyExpenseId: expense.id, description: expense.description, amount: expense.amount, currency: expense.currency, status: 'APPROVED' } });
+}
+
+financeRouter.post('/company-expenses/:id/charge', requireCeo, h(async (req, res) => {
+  const id = idOf(req.params.id);
+  const charge = await prisma.$transaction(async (tx) => {
+    const expense = await tx.companyExpense.findUnique({ where: { id } });
+    if (!expense) throw new HttpError(404, 'Expense not found.');
+    return chargeExpense(tx, expense);
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+  await A(req, 'EXPENSE_CHARGED_TO_APPLICANT', 'application', charge.applicationId);
+  res.status(201).json({ data: serialize(charge) });
+}));
+
 financeRouter.post('/company-expenses', requireCeo, h(async (req, res) => {
   const body = parse(z.object({
     applicationId: z.preprocess((value) => value || null, int.nullable()),
@@ -411,18 +500,21 @@ financeRouter.post('/company-expenses', requireCeo, h(async (req, res) => {
     currency,
     expenseDate: date,
     expenseFrequency: z.string().trim().max(50).nullish(),
-    paymentStatus: z.string().trim().min(2).max(50),
+    paymentStatus: expenseStatus,
     paidAt: z.preprocess((value) => value || null, date.nullable()),
     paymentMethod: z.string().trim().max(50).nullish(),
     reference: z.string().trim().max(100).nullish(),
     receiptFileId: z.preprocess((value) => value || null, int.nullable()),
+    applicantPays: z.boolean().default(false),
   }), req.body);
+  const { applicantPays, ...fields } = body;
   const category = await prisma.expenseCategory.findUnique({ where: { id: body.expenseCategoryId } });
   if (!category?.active) throw new HttpError(400, 'Choose an active expense category.');
   if (category.scope === 'APPLICATION' && !body.applicationId) throw new HttpError(400, 'This category requires an application.', { applicationId: 'Required.' });
   if (category.scope === 'COMPANY' && body.applicationId) throw new HttpError(400, 'This category cannot be used for an application.', { applicationId: 'Not allowed.' });
-  const expense = await prisma.companyExpense.create({ data: {
-    ...body,
+  const expense = await prisma.$transaction(async (tx) => {
+    const row = await tx.companyExpense.create({ data: {
+    ...fields,
     expenseDate: toDateOnly(body.expenseDate),
     paidAt: body.paidAt ? toDateOnly(body.paidAt) : null,
     payee: body.payee ?? null,
@@ -430,8 +522,12 @@ financeRouter.post('/company-expenses', requireCeo, h(async (req, res) => {
     paymentMethod: body.paymentMethod ?? null,
     reference: body.reference ?? null,
     recordedById: actorId(req),
-  } });
+    } });
+    if (applicantPays) await chargeExpense(tx, row);
+    return row;
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   await A(req, 'COMPANY_EXPENSE_RECORDED', 'company_expense', expense.id);
+  if (applicantPays) await A(req, 'EXPENSE_CHARGED_TO_APPLICANT', 'application', expense.applicationId);
   res.status(201).json({ data: serialize(expense) });
 }));
 
@@ -439,7 +535,7 @@ financeRouter.post('/company-expenses', requireCeo, h(async (req, res) => {
 // Only payment details change; amount, category and application stay as recorded.
 financeRouter.patch('/company-expenses/:id', requireCeo, h(async (req, res) => {
   const body = parse(z.object({
-    paymentStatus: z.string().trim().min(2).max(50),
+    paymentStatus: expenseStatus,
     paidAt: z.preprocess((value) => value || null, date.nullable()),
     paymentMethod: z.string().trim().max(50).nullish(),
     reference: z.string().trim().max(100).nullish(),
@@ -447,12 +543,14 @@ financeRouter.patch('/company-expenses/:id', requireCeo, h(async (req, res) => {
   }), req.body);
   const id = idOf(req.params.id);
   if (!await prisma.companyExpense.findUnique({ where: { id }, select: { id: true } })) throw new HttpError(404, 'Company expense not found.');
+  // Only fields the request sends change, so a form without the receipt keeps the stored receipt.
+  const sent = (key: string) => Object.prototype.hasOwnProperty.call(req.body ?? {}, key);
   const expense = await prisma.companyExpense.update({ where: { id }, data: {
     paymentStatus: body.paymentStatus,
-    paidAt: body.paidAt ? toDateOnly(body.paidAt) : null,
-    paymentMethod: body.paymentMethod ?? null,
-    reference: body.reference ?? null,
-    receiptFileId: body.receiptFileId,
+    ...(sent('paidAt') ? { paidAt: body.paidAt ? toDateOnly(body.paidAt) : null } : {}),
+    ...(sent('paymentMethod') ? { paymentMethod: body.paymentMethod || null } : {}),
+    ...(sent('reference') ? { reference: body.reference || null } : {}),
+    ...(sent('receiptFileId') ? { receiptFileId: body.receiptFileId } : {}),
   } });
   await A(req, 'COMPANY_EXPENSE_PAYMENT_UPDATED', 'company_expense', id);
   res.json({ data: serialize(expense) });
@@ -490,6 +588,7 @@ financeRouter.get('/application/:id', h(async (req, res) => {
     allocated,
     outstanding,
     charges,
+    due: await amountsDue(prisma, applicationId),
     paymentCount: payments.length,
     ...(req.auth?.user.role === 'CEO' ? {
       refunded,
@@ -501,25 +600,191 @@ financeRouter.get('/application/:id', h(async (req, res) => {
   }) });
 }));
 
-financeRouter.get('/overview', requireCeo, h(async (_req, res) => {
-  const [payments, expenses, commissions, refunds, settlements] = await Promise.all([
-    prisma.candidatePayment.findMany({ select: { amountReceived: true, currency: true } }),
-    prisma.companyExpense.findMany({ select: { amount: true, currency: true } }),
-    prisma.partnerCommission.findMany({ select: { agreedAmount: true, currency: true } }),
-    prisma.refundPayment.findMany({ select: { amountRefunded: true, currency: true } }),
-    prisma.applicationSettlement.count(),
+// shortcut: balances are added up in memory for every matching application, move to SQL past about 10,000 applications.
+async function accountBalances(where: Prisma.ApplicationWhereInput = {}) {
+  const applications = await prisma.application.findMany({ where, orderBy: { id: 'desc' }, select: {
+    id: true, applicationCode: true, currency: true, status: true, closedAt: true, agreedBaseAmount: true,
+    candidate: { select: { firstName: true, lastName: true } },
+    selectedJobPosting: { select: { jobTitle: { select: { name: true } } } },
+    payments: { select: { amountReceived: true, currency: true, allocations: { select: { amount: true } } } },
+    additionalCharges: { select: { amount: true, currency: true, status: true } },
+    companyExpenses: { select: { amount: true, currency: true } },
+    settlement: { select: { status: true } },
+  } });
+  return applications.map(({ payments, additionalCharges, companyExpenses, settlement, selectedJobPosting, agreedBaseAmount, ...application }) => {
+    const paid = payments.filter((item) => item.currency === application.currency);
+    const charges = additionalCharges.filter((item) => ['APPROVED', 'PAID'].includes(item.status) && item.currency === application.currency);
+    const payable = (agreedBaseAmount ?? new Prisma.Decimal(0)).plus(sum(charges.map((item) => item.amount)));
+    const balance = Prisma.Decimal.max(0, payable.minus(sum(paid.flatMap((item) => item.allocations.map((allocation) => allocation.amount)))));
+    const canPay = balance.gt(0) && !application.closedAt && settlement?.status !== 'APPROVED';
+    return {
+      ...application,
+      jobTitle: selectedJobPosting?.jobTitle.name ?? null,
+      priced: agreedBaseAmount !== null,
+      payable,
+      received: sum(paid.map((item) => item.amountReceived)),
+      balance,
+      canPay,
+      // A stopped application is waiting for a refund decision, so its balance is not money to collect.
+      toCollect: canPay && application.status !== 'STOPPED_PENDING_SETTLEMENT',
+      chargesToApprove: additionalCharges.filter((item) => item.status === 'PENDING').length,
+      expenses: totalsByCurrency(companyExpenses.map((item) => [item.currency, item.amount])),
+      refundToApprove: settlement?.status === 'DRAFT',
+    };
+  });
+}
+
+const totalsByCurrency = (rows: [string, Prisma.Decimal][]) => {
+  const totals: Record<string, Prisma.Decimal> = {};
+  for (const [currency, amount] of rows) totals[currency] = (totals[currency] ?? new Prisma.Decimal(0)).plus(amount);
+  return totals;
+};
+const listQuery = z.object({ q: z.string().trim().max(200).default(''), page: z.coerce.number().int().min(1).max(100000).default(1) });
+const PAGE_SIZE = 20;
+
+financeRouter.get('/accounts', h(async (req, res) => {
+  const { q, page, show } = parse(listQuery.extend({ show: z.enum(['', 'due']).default('') }), req.query);
+  const matching = (await accountBalances(q ? { OR: applicationSearch(q) } : {})).filter((row) => show !== 'due' || row.toCollect);
+  const isCeo = req.auth!.user.role === 'CEO';
+  // Expenses and refund calculations stay CEO-only.
+  const rows = matching.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
+    .map(({ expenses, refundToApprove, ...row }) => isCeo ? { ...row, expenses, refundToApprove } : row);
+  res.json({ data: serialize({ rows, total: matching.length, pageSize: PAGE_SIZE }) });
+}));
+
+// Money movements for applications, newest first. `from` and `to` are Kathmandu dates, both included.
+async function moneyMovements({ application = {}, wants, take, from, to }: { application?: Prisma.ApplicationWhereInput; wants: (kind: string) => boolean; take?: number; from?: string; to?: string }) {
+  const at = { gte: from ? new Date(`${from}T00:00:00+05:45`) : undefined, lt: to ? new Date(`${addDays(to, 1)}T00:00:00+05:45`) : undefined };
+  const label = { select: { id: true, applicationCode: true, candidate: { select: { firstName: true, lastName: true } } } };
+  const by = { select: { fullName: true } };
+  const paymentWhere: Prisma.CandidatePaymentWhereInput = { application, receivedAt: at };
+  const expenseWhere: Prisma.CompanyExpenseWhereInput = { applicationId: { not: null }, application, expenseDate: { gte: from ? toDateOnly(from) : undefined, lte: to ? toDateOnly(to) : undefined } };
+  const agentWhere: Prisma.CommissionPaymentWhereInput = { commission: { application }, paidAt: at };
+  const refundWhere: Prisma.RefundPaymentWhereInput = { settlement: { application }, refundedAt: at };
+  const [payments, expenses, agents, refunds, ...counts] = await Promise.all([
+    wants('PAYMENT') ? prisma.candidatePayment.findMany({ where: paymentWhere, take, orderBy: [{ receivedAt: 'desc' }, { id: 'desc' }], include: { application: label, receivedBy: by, allocations: { include: { installment: true, additionalCharge: true } } } }) : [],
+    wants('EXPENSE') ? prisma.companyExpense.findMany({ where: expenseWhere, take, orderBy: [{ expenseDate: 'desc' }, { id: 'desc' }], include: { application: label, recordedBy: by, category: true, additionalCharges: { include: { allocations: true } } } }) : [],
+    wants('AGENT') ? prisma.commissionPayment.findMany({ where: agentWhere, take, orderBy: [{ paidAt: 'desc' }, { id: 'desc' }], include: { commission: { include: { application: label, partner: true } }, paidBy: by } }) : [],
+    wants('REFUND') ? prisma.refundPayment.findMany({ where: refundWhere, take, orderBy: [{ refundedAt: 'desc' }, { id: 'desc' }], include: { settlement: { include: { application: label } }, paidBy: by } }) : [],
+    wants('PAYMENT') ? prisma.candidatePayment.count({ where: paymentWhere }) : 0,
+    wants('EXPENSE') ? prisma.companyExpense.count({ where: expenseWhere }) : 0,
+    wants('AGENT') ? prisma.commissionPayment.count({ where: agentWhere }) : 0,
+    wants('REFUND') ? prisma.refundPayment.count({ where: refundWhere }) : 0,
   ]);
-  const byCurrency = (rows: { currency: string }[], field: 'amountReceived' | 'amount' | 'agreedAmount' | 'amountRefunded') => {
-    const totals = new Map<string, Prisma.Decimal>();
-    for (const row of rows) totals.set(row.currency, (totals.get(row.currency) ?? new Prisma.Decimal(0)).plus(dec((row as Record<string, unknown>)[field])));
-    return Object.fromEntries([...totals].map(([currency, total]) => [currency, total.toString()]));
-  };
+  const rows = [
+    ...payments.map((item) => ({ kind: 'PAYMENT', id: item.id, at: item.receivedAt, application: item.application, amount: item.amountReceived, currency: item.currency, method: item.paymentMethod, reference: item.transactionReference, receiptFileId: item.receiptFileId, by: item.receivedBy?.fullName ?? null, status: null as string | null,
+      details: item.allocations.map((part) => ({ label: part.installment?.milestoneNameSnapshot ?? part.additionalCharge?.description ?? 'Payment', amount: part.amount as Prisma.Decimal | null })) })),
+    ...expenses.map((item) => ({ kind: 'EXPENSE', id: item.id, at: item.expenseDate, application: item.application!, amount: item.amount, currency: item.currency, method: item.paymentMethod, reference: item.reference, receiptFileId: item.receiptFileId, by: item.recordedBy?.fullName ?? null, status: item.paymentStatus.toUpperCase(),
+      details: [{ label: [item.description, item.category.name, item.payee].filter(Boolean).join(' · '), amount: null }] })),
+    ...agents.map((item) => ({ kind: 'AGENT', id: item.id, at: item.paidAt, application: item.commission.application, amount: item.amountPaid, currency: item.currency, method: item.paymentMethod, reference: item.transactionReference, receiptFileId: null, by: item.paidBy?.fullName ?? null, status: null,
+      details: [{ label: item.commission.partner.name, amount: null }] })),
+    ...refunds.map((item) => ({ kind: 'REFUND', id: item.id, at: item.refundedAt, application: item.settlement.application, amount: item.amountRefunded, currency: item.currency, method: item.paymentMethod, reference: item.transactionReference, receiptFileId: item.receiptFileId, by: item.paidBy?.fullName ?? null, status: null,
+      details: [{ label: item.settlement.reason, amount: null }] })),
+  ].sort((a, b) => b.at.getTime() - a.at.getTime());
+  return { rows, expenses, total: counts.reduce((total, count) => total + count, 0) };
+}
+
+// Every recorded money movement for applications in one list. Staff see applicant payments only.
+financeRouter.get('/transactions', h(async (req, res) => {
+  const { q, page, kind } = parse(listQuery.extend({ kind: z.enum(['', 'PAYMENT', 'EXPENSE', 'AGENT', 'REFUND']).default('') }), req.query);
+  const isCeo = req.auth!.user.role === 'CEO';
+  if (!isCeo && kind && kind !== 'PAYMENT') throw new HttpError(403, 'Only the CEO can see these records.');
+  const wants = (value: string) => (isCeo || value === 'PAYMENT') && (!kind || kind === value);
+  const application = q ? { OR: applicationSearch(q) } : {};
+  const take = page * PAGE_SIZE;
+  const { rows, total } = await moneyMovements({ application, wants, take });
+  res.json({ data: serialize({ rows: rows.slice(take - PAGE_SIZE, take), total, pageSize: PAGE_SIZE }) });
+}));
+
+const KIND_LABELS: Record<string, string> = { PAYMENT: 'Received from applicant', EXPENSE: 'Expense', AGENT: 'Paid to agent', REFUND: 'Refunded to applicant' };
+
+// Sheets for the Excel report. Staff get applicants and applicant payments only, the same as on screen.
+export async function reportSheets(isCeo: boolean, from?: string, to?: string) {
+  const [accounts, { rows, expenses }] = await Promise.all([
+    accountBalances(),
+    moneyMovements({ wants: (kind) => isCeo || kind === 'PAYMENT', from, to }),
+  ]);
+  // Text is always written as a text cell, so a name like "=1+1" can never run as a formula.
+  const text = (value: string | null | undefined) => ({ value: value ?? '', type: String });
+  const amount = (value: Prisma.Decimal) => ({ value: value.toNumber(), type: Number, format: '#,##0.00' });
+  const day = (value: Date) => ({ value: value, type: Date, format: 'dd/mm/yyyy' });
+  const nepalDay = (value: Date) => day(toDateOnly(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kathmandu' }).format(value)));
+  const head = (...labels: string[]) => labels.map((value) => ({ value, type: String, fontWeight: 'bold' as const, backgroundColor: '#dde7d6' }));
+  const person = (row: { firstName: string; lastName: string }) => text(`${row.firstName} ${row.lastName}`.trim());
+  const sheet = (name: string, widths: number[], data: object[][]) => ({ sheet: name, columns: widths.map((width) => ({ width })), stickyRowsCount: name === 'Summary' ? undefined : 1, data });
+
+  const sheets = [
+    sheet('Applicants', [26, 24, 24, 14, 10, 16, 16, 16], [
+      head('Applicant', 'Application', 'Job', 'Status', 'Currency', 'Total price', 'Received', 'Balance due'),
+      ...accounts.map((row) => [person(row.candidate), text(row.applicationCode), text(row.jobTitle), text(row.closedAt ? 'Closed' : row.status === 'STOPPED_PENDING_SETTLEMENT' ? 'Stopped' : 'Open'), text(row.currency), amount(row.payable), amount(row.received), amount(row.balance)]),
+    ]),
+    sheet('Money history', [13, 26, 24, 24, 44, 10, 16, 16, 16, 20, 22], [
+      head('Date', 'Applicant', 'Application', 'Type', 'For', 'Currency', 'Money in', 'Money out', 'Method', 'Reference', 'Recorded by'),
+      // An unpaid expense has not left the company yet, so it is listed only on the Expenses sheet.
+      ...rows.filter((row) => row.status !== 'UNPAID').map((row) => [row.kind === 'EXPENSE' ? day(row.at) : nepalDay(row.at), person(row.application.candidate), text(row.application.applicationCode), text(KIND_LABELS[row.kind]),
+        text(row.details.map((part) => part.amount && row.details.length > 1 ? `${part.label}: ${part.amount.toFixed(2)}` : part.label).join('; ')), text(row.currency),
+        row.kind === 'PAYMENT' ? amount(row.amount) : null, row.kind === 'PAYMENT' ? null : amount(row.amount), text(row.method), text(row.reference), text(row.by)]),
+    ] as object[][]),
+  ];
+  if (!isCeo) return sheets;
+
+  const paidBack = (expense: typeof expenses[number]) => sum(expense.additionalCharges.flatMap((charge) => charge.allocations.map((item) => item.amount)));
+  const total = (list: { currency: string; amount: Prisma.Decimal }[], currency: string) => sum(list.filter((item) => item.currency === currency).map((item) => item.amount));
+  const kind = (name: string) => rows.filter((row) => row.kind === name && row.status !== 'UNPAID');
+  const unpaid = rows.filter((row) => row.status === 'UNPAID');
+  const currencies = [...new Set(rows.map((row) => row.currency))].sort();
+  const categories = [...new Map(expenses.map((item) => [`${item.category.name}|${item.currency}`, item])).values()].sort((a, b) => a.category.name.localeCompare(b.category.name));
+  return [
+    sheet('Summary', [34, 12, 18, 18, 18, 18, 18, 18], [
+      head('Finance report'),
+      [text(`Period: ${from ?? 'start'} to ${to ?? 'today'} (Nepal dates). Applications only; company-wide costs are not included.`)],
+      [],
+      head('Totals', 'Currency', 'Received', 'Expenses paid', 'Paid to agents', 'Refunded', 'Money in less out', 'Expenses not paid yet'),
+      ...currencies.map((code) => {
+        const [received, paid, agents, refunds] = ['PAYMENT', 'EXPENSE', 'AGENT', 'REFUND'].map((name) => total(kind(name), code)) as [Prisma.Decimal, Prisma.Decimal, Prisma.Decimal, Prisma.Decimal];
+        return [text('All applications'), text(code), amount(received), amount(paid), amount(agents), amount(refunds), amount(received.minus(paid).minus(agents).minus(refunds)), amount(total(unpaid, code))];
+      }),
+      [],
+      head('Expenses by category', 'Currency', 'Total cost', 'Paid back by applicants'),
+      ...categories.map(({ category, currency }) => {
+        const items = expenses.filter((item) => item.expenseCategoryId === category.id && item.currency === currency);
+        return [text(category.name), text(currency), amount(sum(items.map((item) => item.amount))), amount(sum(items.map(paidBack)))];
+      }),
+    ]),
+    ...sheets,
+    sheet('Expenses', [13, 26, 24, 34, 22, 22, 10, 16, 14, 13, 20, 16], [
+      head('Date', 'Applicant', 'Application', 'Expense', 'Category', 'Paid to', 'Currency', 'Amount', 'Company paid', 'Paid on', 'Applicant pays back', 'Paid back so far'),
+      ...expenses.map((item) => [day(item.expenseDate), person(item.application!.candidate), text(item.application!.applicationCode), text(item.description), text(item.category.name), text(item.payee), text(item.currency), amount(item.amount),
+        text(item.paymentStatus.toUpperCase() === 'PAID' ? 'Yes' : 'No'), item.paidAt ? day(item.paidAt) : null, text(item.additionalCharges.some((charge) => ['APPROVED', 'PAID'].includes(charge.status)) ? 'Yes' : 'No'), amount(paidBack(item))]),
+    ] as object[][]),
+  ];
+}
+
+financeRouter.get('/export', h(async (req, res) => {
+  const day = z.union([z.literal(''), date]).optional();
+  const { from, to } = parse(z.object({ from: day, to: day }), req.query);
+  if (from && to && from > to) throw new HttpError(400, 'The first date must be before the last date.');
+  const sheets = await reportSheets(req.auth!.user.role === 'CEO', from || undefined, to || undefined);
+  const file = await writeExcelFile(sheets as Parameters<typeof writeExcelFile>[0]).toBuffer();
+  await A(req, 'FINANCE_EXPORTED', 'finance_report', null, { from, to });
+  res.type('xlsx').set('Cache-Control', 'no-store').send(file);
+}));
+
+// Totals cover applications only; company-wide costs with no application are left out.
+financeRouter.get('/overview', requireCeo, h(async (_req, res) => {
+  const [accounts, payments, expenses, agentPayments, refunds] = await Promise.all([
+    accountBalances(),
+    prisma.candidatePayment.findMany({ select: { amountReceived: true, currency: true } }),
+    prisma.companyExpense.findMany({ where: { applicationId: { not: null } }, select: { amount: true, currency: true } }),
+    prisma.commissionPayment.findMany({ select: { amountPaid: true, currency: true } }),
+    prisma.refundPayment.findMany({ select: { amountRefunded: true, currency: true } }),
+  ]);
   res.json({ data: serialize({
-    received: byCurrency(payments, 'amountReceived'),
-    expenses: byCurrency(expenses, 'amount'),
-    commissions: byCurrency(commissions, 'agreedAmount'),
-    refunds: byCurrency(refunds, 'amountRefunded'),
-    settlements,
+    received: totalsByCurrency(payments.map((item) => [item.currency, item.amountReceived])),
+    toCollect: totalsByCurrency(accounts.filter((item) => item.toCollect).map((item) => [item.currency, item.balance])),
+    expenses: totalsByCurrency(expenses.map((item) => [item.currency, item.amount])),
+    agentPayments: totalsByCurrency(agentPayments.map((item) => [item.currency, item.amountPaid])),
+    refunds: totalsByCurrency(refunds.map((item) => [item.currency, item.amountRefunded])),
   }) });
 }));
 

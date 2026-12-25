@@ -102,6 +102,16 @@ Client files referencing this path · `web/src/pages/DemandPages.tsx`.
 
 Handler in `api/src/routes/catalogue.ts`, line 135.
 
+## GET `/api/catalogue/demands/:id`
+
+Job order detail in one read: the demand, its agency-company link (with company and agency) and its postings with job title, destination and price versions (newest first, with components). 404 when the demand does not exist.
+
+**Access** · Authenticated CEO or STAFF.
+
+**Prisma delegates directly referenced** · `demand`.
+
+Client files referencing this path · `web/src/pages/DemandPages.tsx` (job order detail page).
+
 ## GET `/api/catalogue/demands/:id/postings`
 
 List postings for this demand.

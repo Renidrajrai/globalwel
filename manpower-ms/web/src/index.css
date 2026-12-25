@@ -109,6 +109,16 @@
     color: var(--fg);
     vertical-align: top;
   }
+  /* Always fits its @container: a table when there is room, one card per row when there is not. */
+  .data-table-fit td { overflow-wrap: anywhere; }
+  @container (max-width: 44rem) {
+    .data-table-fit, .data-table-fit tbody, .data-table-fit tr, .data-table-fit td { display: block; }
+    .data-table-fit thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .data-table-fit tr { padding: 0.5rem 0; }
+    .data-table-fit td { padding: 0.25rem 0.75rem; }
+    .data-table-fit td[data-label] { display: grid; grid-template-columns: 7rem 1fr; gap: 0.75rem; }
+    .data-table-fit td[data-label]::before { content: attr(data-label); color: var(--muted); }
+  }
 }
 
 @utility button-link-primary { @apply inline-flex items-center justify-center rounded-lg bg-primary px-3 py-2 text-on-primary button-sm transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary; }

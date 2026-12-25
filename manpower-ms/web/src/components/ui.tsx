@@ -171,6 +171,7 @@ export function ReasonDialog({
 }
 
 export type FieldDef = {
+  heading?: string;
   name: string;
   label: string;
   type?: 'datetime' | 'text' | 'number' | 'date' | 'select' | 'textarea' | 'boolean' | 'password' | 'hidden';
@@ -326,7 +327,8 @@ export function FormDialog({
     for (const field of form.fields) {
       const value = values[field.name];
       if (field.type === 'datetime') body[field.name] = value || null;
-      else if (field.type === 'number') body[field.name] = Number(value);
+      // An empty optional number means "no value", not zero (e.g. a template with no maximum).
+      else if (field.type === 'number') body[field.name] = value === '' || value == null ? null : Number(value);
       else if (field.type === 'boolean') body[field.name] = Boolean(value);
       else body[field.name] = String(value ?? '');
     }
@@ -348,9 +350,12 @@ export function FormDialog({
       <form onSubmit={submit} className="mt-4 flex flex-col gap-4">
         <div className="grid gap-4 sm:grid-cols-2">
           {(form?.fields ?? []).map((field) => (
-            <div key={field.name} className="flex flex-col gap-1">
+            <div key={field.name} className="contents">
+              {field.heading && <h3 className="title-3 sm:col-span-2">{field.heading}</h3>}
+              <div className="flex flex-col gap-1">
               <FieldControl field={field} value={values[field.name] ?? ''} onChange={(value) => setValues((v) => ({ ...v, [field.name]: value }))} />
               {field.help && <p className="caption-5 text-muted">{field.help}</p>}
+              </div>
             </div>
           ))}
         </div>

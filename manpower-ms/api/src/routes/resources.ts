@@ -1,3 +1,5 @@
+import { isRealDate, toDateOnly } from '../lib/dates';
+import { profilePhoto } from '../lib/profilePhoto';
 import { applicationSearch } from '../lib/applicationSearch';
 import { candidateSearchWhere } from '../lib/candidateSearch';
 import { Router } from 'express';
@@ -39,11 +41,11 @@ const resources: Record<string, Resource> = {
   'price-versions': { delegate: 'jobPriceVersion', read: ALL, write: ALL, fields: ['jobPostingId', 'standardAmount', 'currency', 'effectiveFrom', 'effectiveTo', 'notes'], ints: ['jobPostingId'], filters: ['jobPostingId'], orderBy: { effectiveFrom: 'desc' }, include: { components: true } },
   'price-components': { delegate: 'priceComponent', read: ALL, write: ALL, fields: ['jobPriceVersionId', 'name', 'amount', 'description'], ints: ['jobPriceVersionId'], filters: ['jobPriceVersionId'] },
   'referral-partners': { delegate: 'referralPartner', read: ALL, write: ALL, fields: ['name', 'phone', 'address', 'status'], createFields: ['name', 'phone', 'address', 'status'], search: ['name', 'phone'], filters: ['status'], orderBy: { name: 'asc' } },
-  candidates: { delegate: 'candidate', read: ALL, write: ALL, fields: ['candidateCode', 'firstName', 'lastName', 'dateOfBirth', 'phone', 'email', 'address', 'status'], search: ['candidateCode', 'firstName', 'lastName', 'phone'], filters: ['status'], orderBy: { id: 'desc' } },
+  candidates: { delegate: 'candidate', include: profilePhoto, read: ALL, write: ALL, fields: ['candidateCode', 'firstName', 'lastName', 'dateOfBirth', 'phone', 'email', 'address', 'status'], search: ['candidateCode', 'firstName', 'lastName', 'phone'], filters: ['status'], orderBy: { id: 'desc' } },
   'candidate-passports': { delegate: 'candidatePassport', read: ALL, fields: ['candidateId', 'storedFileId', 'issueDate', 'expiryDate', 'isCurrent'], ints: ['candidateId', 'storedFileId'], bools: ['isCurrent'], filters: ['candidateId', 'isCurrent'] },
   'candidate-documents': { delegate: 'candidateDocument', read: ALL, fields: ['candidateId', 'storedFileId', 'documentType', 'versionNumber', 'isCurrent'], ints: ['candidateId', 'storedFileId', 'versionNumber'], bools: ['isCurrent'], filters: ['candidateId', 'documentType', 'isCurrent'] },
-  applications: { delegate: 'application', read: ALL, write: ALL, fields: ['candidateId', 'referralPartnerId', 'usedPassportId', 'selectedJobPostingId', 'priceVersionId', 'applicationCode', 'sourceType', 'status', 'holdReason', 'agreedBaseAmount', 'agreedTotalSnapshot', 'currency', 'appliedAt', 'closedAt'], createFields: ['candidateId', 'referralPartnerId', 'usedPassportId', 'applicationCode', 'sourceType', 'holdReason', 'currency', 'appliedAt'], updateFields: [], ints: ['candidateId', 'referralPartnerId', 'usedPassportId', 'selectedJobPostingId', 'priceVersionId'], search: ['applicationCode'], filters: ['candidateId', 'referralPartnerId', 'selectedJobPostingId', 'status', 'sourceType'], orderBy: { id: 'desc' }, include: { candidate: true, referralPartner: true, selectedJobPosting: { include: { jobTitle: true } } } },
-  preferences: { delegate: 'applicationJobPreference', read: ALL, write: ALL, fields: ['applicationId', 'jobPostingId', 'preferenceOrder', 'outcome'], ints: ['applicationId', 'jobPostingId', 'preferenceOrder'], filters: ['applicationId', 'jobPostingId'] },
+  applications: { delegate: 'application', read: ALL, fields: ['candidateId', 'referralPartnerId', 'usedPassportId', 'selectedJobPostingId', 'priceVersionId', 'applicationCode', 'sourceType', 'status', 'holdReason', 'agreedBaseAmount', 'agreedTotalSnapshot', 'currency', 'appliedAt', 'closedAt'], createFields: ['candidateId', 'referralPartnerId', 'usedPassportId', 'applicationCode', 'sourceType', 'holdReason', 'currency', 'appliedAt'], updateFields: [], ints: ['candidateId', 'referralPartnerId', 'usedPassportId', 'selectedJobPostingId', 'priceVersionId'], search: ['applicationCode'], filters: ['candidateId', 'referralPartnerId', 'selectedJobPostingId', 'status', 'sourceType'], orderBy: { id: 'desc' }, include: { candidate: { include: profilePhoto }, referralPartner: true, selectedJobPosting: { include: { jobTitle: true } } } },
+  preferences: { delegate: 'applicationJobPreference', read: ALL, fields: ['applicationId', 'jobPostingId', 'preferenceOrder', 'outcome'], ints: ['applicationId', 'jobPostingId', 'preferenceOrder'], filters: ['applicationId', 'jobPostingId'] },
   'application-documents': { delegate: 'applicationDocument', read: ALL, fields: ['applicationId', 'storedFileId', 'documentType', 'documentNumber', 'issueDate', 'expiryDate', 'verificationStatus', 'versionNumber', 'isCurrent'], ints: ['applicationId', 'storedFileId', 'versionNumber'], bools: ['isCurrent'], filters: ['applicationId', 'documentType', 'isCurrent'] },
   'timeline-events': { delegate: 'applicationTimelineEvent', read: ALL, fields: ['applicationId', 'performedById', 'eventType', 'title', 'description', 'fromStatus', 'toStatus', 'occurredAt'], ints: ['applicationId', 'performedById'], filters: ['applicationId', 'eventType'], orderBy: { occurredAt: 'desc' } },
   interviews: { delegate: 'applicationInterview', read: ALL, write: ALL, fields: ['applicationId', 'jobPostingId', 'roundType', 'scheduledAt', 'completedAt', 'result', 'notes', 'recordedById'], ints: ['applicationId', 'jobPostingId', 'recordedById'], filters: ['applicationId', 'jobPostingId'] },
@@ -92,10 +94,6 @@ function coerce(data: Record<string, any>, config: Resource) {
 // Price snapshots are set only by intake posting selection; templates become ACTIVE only through
 // POST /finance/payment-plan-templates/:id/activate; a stage cannot move to another template.
 async function rejectProtectedFields(name: string, body: any, kind: 'create' | 'update', id?: number) {
-  if (name === 'applications') {
-    const supplied = ['selectedJobPostingId', 'priceVersionId', 'agreedBaseAmount', 'agreedTotalSnapshot'].filter((key) => body?.[key] !== undefined);
-    if (supplied.length) throw new HttpError(400, 'The job and agreed price are set by selecting the final job on the application page.', Object.fromEntries(supplied.map((key) => [key, 'Not allowed here.'])));
-  }
   if (name === 'payment-plan-templates' && body?.status !== undefined && !['DRAFT', 'ARCHIVED'].includes(body.status))
     throw new HttpError(400, 'Save the template as a draft, then use Activate once its stages total 100 percent.', { status: 'Only DRAFT or ARCHIVED is allowed here.' });
   if (name === 'payment-plan-stages' && kind === 'update' && body?.paymentPlanTemplateId !== undefined)
@@ -180,10 +178,6 @@ resourcesRouter.get('/:name/:id', requireAuth, guard('read'), h(async (req, res)
 }));
 
 resourcesRouter.post('/:name', requireAuth, guard('create'), h(async (req, res) => {
-  if (req.params.name === "applications" && (req.body?.status !== undefined || req.body?.closedAt !== undefined)) {
-    await A(req, "APPLICATION_STATUS_REJECTED", "application", req.params.id ? idOf(req.params.id) : null, { reason: "Used general application route." });
-    throw new HttpError(403, "Use Change status on the application page.");
-  }
   const config = resources[req.params.name]!;
   await rejectProtectedFields(req.params.name, req.body, 'create');
   let data = coerce(pick(req.body, config.createFields ?? config.fields), config);
@@ -209,13 +203,17 @@ resourcesRouter.post('/:name', requireAuth, guard('create'), h(async (req, res) 
 }));
 
 resourcesRouter.patch('/:name/:id', requireAuth, guard('update'), h(async (req, res) => {
-  if (req.params.name === "applications" && (req.body?.status !== undefined || req.body?.closedAt !== undefined)) {
-    await A(req, "APPLICATION_STATUS_REJECTED", "application", req.params.id ? idOf(req.params.id) : null, { reason: "Used general application route." });
-    throw new HttpError(403, "Use Change status on the application page.");
-  }
   const config = resources[req.params.name]!;
   await rejectProtectedFields(req.params.name, req.body, 'update', idOf(req.params.id));
   let data = coerce(pick(req.body, config.updateFields ?? config.fields), config);
+  if (req.params.name === 'candidates' && data.dateOfBirth === '') data.dateOfBirth = null; // clearing the field
+  if (req.params.name === 'candidates' && data.dateOfBirth != null) {
+    if (isRealDate(data.dateOfBirth)) {
+      data.dateOfBirth = toDateOnly(data.dateOfBirth);
+    } else if (!z.iso.datetime({ offset: true }).safeParse(data.dateOfBirth).success) {
+      throw new HttpError(400, 'Enter a valid date of birth.', { dateOfBirth: 'Invalid date.' });
+    }
+  }
   if (!Object.keys(data).length) throw new HttpError(400, 'No valid fields supplied.');
   if (req.params.name === 'referral-partners') {
     for (const field of ['name', 'phone', 'address'] as const) {

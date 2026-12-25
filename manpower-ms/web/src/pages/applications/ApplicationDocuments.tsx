@@ -1,3 +1,4 @@
+import { DateInput } from '../../components/DateInput';
 import { dateInputValue } from '../../lib/dates';
 import { statusLabel } from '../../lib/labels';
 import { useEffect, useState, type FormEvent, type JSX } from 'react';
@@ -146,8 +147,8 @@ export function DocumentUploadDialog({ applicationId, onClose, onSaved }: { appl
         <label className="title-4 flex flex-col gap-1">Document type<select required value={documentType} onChange={e=>setDocumentType(e.target.value)} className={controlClass}><option value="">Choose a type</option>{["Passport","Police report","Medical report","Photo","Education certificate","Experience letter","Employment contract","Visa","Work permit","Other"].map(t=><option key={t}>{t}</option>)}</select></label>
         {documentType==="Other" && <label>Document name<input required value={otherType} onChange={e=>setOtherType(e.target.value)} className={controlClass}/></label>}
         <label className="title-4 flex flex-col gap-1">Document number<input value={documentNumber} onChange={(e) => setDocumentNumber(e.target.value)} className={controlClass} /></label>
-        {dated && <><label className="title-4 flex flex-col gap-1">Issue date<input type="date" value={issueDate} onChange={(e) => setIssueDate(e.target.value)} className={controlClass} /></label>
-        <label className="title-4 flex flex-col gap-1">Expiry date<input type="date" value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className={controlClass} /></label></>}
+        {dated && <><label className="title-4 flex flex-col gap-1">Issue date<DateInput value={issueDate} onChange={(e) => setIssueDate(e.target.value)} className={controlClass} /></label>
+        <label className="title-4 flex flex-col gap-1">Expiry date<DateInput value={expiryDate} onChange={(e) => setExpiryDate(e.target.value)} className={controlClass} /></label></>}
         <label className="title-4 flex flex-col gap-1">Verification<select value={verificationStatus} onChange={(e) => setVerificationStatus(e.target.value)} className={controlClass}>{VERIFICATION_STATUSES.map((value) => <option key={value} value={value}>{statusLabel(value)}</option>)}</select></label>
         <label className="title-4 flex flex-col gap-1 sm:col-span-2">File<input required type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} className={controlClass} /></label>
         {error && <p role="alert" className="body-6 text-danger sm:col-span-2">{error}</p>}

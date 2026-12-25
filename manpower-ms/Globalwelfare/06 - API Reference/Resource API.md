@@ -14,7 +14,11 @@ Apply a demand lifecycle action.
 
 **Success envelope** · `200 {data}`.
 
-**Handler restrictions** · 404 Demand not found.
+**Handler restrictions** · 404 Demand not found. 409 when the action does not fit the current status (Activate needs INACTIVE, Deactivate needs ACTIVE, Close needs ACTIVE or INACTIVE, Restore needs CLOSED).
+
+Client files referencing this path · `web/src/pages/DemandPages.tsx` (Activate, Deactivate, Close and Restore job order row actions; the generic demand PATCH does not accept `status`).
+
+**Applications** · The generic resource route only reads applications (2026-12-23). Create, price, passport, status and other changes use the dedicated [[Intake API]] routes.
 
 Handler in `api/src/routes/resources.ts`, line 108.
 

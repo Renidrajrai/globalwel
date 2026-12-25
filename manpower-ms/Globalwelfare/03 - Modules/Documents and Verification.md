@@ -13,3 +13,7 @@ Tests to inspect include file access in API smoke, search smoke and the SQL vers
 ## Source references
 
 [api.ts](<../../web/src/lib/api.ts>) · [ops.tsx](<../../web/src/pages/ops.tsx>) · [files.ts](<../../api/src/routes/files.ts>) · [intake.ts](<../../api/src/routes/intake.ts>) · [passport.ts](<../../api/src/lib/passport.ts>) · [api-smoke.ts](<../../api/scripts/api-smoke.ts>)
+
+## 2026-12-19 · GW-REV-019
+
+Use Add photo on the applicant profile for an explicit PROFILE_PHOTO version. Application attachments and passport scans never supply the avatar. Previous profile versions are retained. See [[GW-REV-019 — Recruitment UI and Workflow Refinement]].
